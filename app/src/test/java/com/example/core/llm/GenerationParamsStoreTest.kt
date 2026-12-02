@@ -29,7 +29,10 @@ class GenerationParamsStoreTest {
       maxTokens = 256,
       repeatPenalty = 1.2f,
       contextTokens = 4096,
-      threads = 3
+      threads = 3,
+      promptThreads = 6,
+      kvCacheQuantized = false,
+      bigCorePinning = false
     )
     store.save(params)
     assertEquals(params.sanitized(), store.load())

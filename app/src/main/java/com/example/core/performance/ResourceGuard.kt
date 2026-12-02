@@ -208,7 +208,8 @@ class ResourceGuard(
     modelWeightsMb: Int,
     contextTokens: Int,
     weightsAreMmap: Boolean = true,
-    loadedModelWeightsMb: Int = 0
+    loadedModelWeightsMb: Int = 0,
+    kvCacheQuantized: Boolean = true
   ): Pair<Boolean, String> {
     if (modelWeightsMb <= 0 || contextTokens <= 0) {
       return false to "مشخصات اندازه یا context مدل معتبر نیست."
@@ -221,9 +222,10 @@ class ResourceGuard(
     val safeBudgetMb = calculateSafeAiRamBudgetMb(memInfo)
     val currentPssMb = readProcessPssMb()
 
-    // Qwen3-8B-class models use roughly 0.28 MB/token of FP16 KV cache. A generic 0.12
-    // estimate under-counted that by more than 2x and caused late decode failures.
-    val kvCacheEstimateMb = maxOf(64, (contextTokens * 0.28f).toInt())
+    // Q8_0 KV cache halves attention key/value footprint (~0.15 MB/token) compared to
+    // FP16 (~0.28 MB/token) on 7B-8B GGUF models, allowing larger contexts safely on 8GB/12GB RAM.
+    val mbPerToken = if (kvCacheQuantized) 0.15f else 0.28f
+    val kvCacheEstimateMb = maxOf(64, (contextTokens * mbPerToken).toInt())
     val runtimeWorkspaceMb = if (weightsAreMmap) 384 else 640
     val safetyMarginMb = 512
     val anonymousWeightsMb = if (weightsAreMmap) 0 else modelWeightsMb

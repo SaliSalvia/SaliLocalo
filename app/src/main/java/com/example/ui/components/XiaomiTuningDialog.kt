@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ElectricBolt
+import androidx.compose.material.icons.filled.Launch
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Thermostat
@@ -30,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,7 +64,11 @@ fun XiaomiTuningDialog(
   telemetry: HardwareTelemetry?,
   currentMode: PerformanceMode,
   onSelectMode: (PerformanceMode) -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  isBatteryOptimizationIgnored: Boolean = false,
+  kvCacheLabel: String = "Q8_0 + Flash Attention",
+  onOpenBatterySettings: () -> Unit = {},
+  onOpenAutostartSettings: () -> Unit = {}
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -148,6 +154,13 @@ fun XiaomiTuningDialog(
               text = XiaomiOptimizer.getChipsetRecommendation(),
               color = TextSecondary,
               fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+              text = "کش KV فعال: $kvCacheLabel • باتری HyperOS: ${if (isBatteryOptimizationIgnored) "بدون محدودیت ✓" else "محدود ⚠️"}",
+              color = if (isBatteryOptimizationIgnored) TurboActiveGreen else HyperOsOrange,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold
             )
           }
         }
@@ -310,6 +323,38 @@ fun XiaomiTuningDialog(
                 lineHeight = 15.sp
               )
             }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          OutlinedButton(
+            onClick = onOpenBatterySettings,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("dialog_hyperos_battery_button")
+          ) {
+            Icon(Icons.Default.Launch, contentDescription = null, tint = HyperOsOrange, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("باتری HyperOS", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
+          }
+          OutlinedButton(
+            onClick = onOpenAutostartSettings,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("dialog_hyperos_autostart_button")
+          ) {
+            Icon(Icons.Default.Launch, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Autostart", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
           }
         }
       }

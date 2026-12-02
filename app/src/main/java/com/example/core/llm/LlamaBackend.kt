@@ -33,6 +33,19 @@ interface LlamaBackend {
   /** [promptTokens, promptMs, generatedTokens, generatedMs, tokensPerSec] of the last run. */
   fun lastStats(): FloatArray
 
+  /** Active KV cache / affinity label ("Q8_0+FA+BigCorePin", "F16", etc.). */
+  fun kvCacheInfo(): String = "F16"
+
+  /** Runs a clean synthetic throughput benchmark on the loaded model. */
+  fun runBenchmark(
+    promptTokens: Int,
+    genTokens: Int,
+    threads: Int,
+    promptThreads: Int,
+    kvCacheQuantized: Boolean,
+    bigCorePinning: Boolean
+  ): NativeBenchmarkResult? = null
+
   // --- Vision projector (mmproj): optional capability with JVM-test-safe
   // defaults so existing fake backends keep compiling without changes.
 
@@ -69,6 +82,15 @@ data class NativeChatRequest(
 data class NativeGenerationResult(
   val text: String,
   val wasCancelled: Boolean
+)
+
+data class NativeBenchmarkResult(
+  val promptMs: Float,
+  val genMs: Float,
+  val promptTokensPerSec: Float,
+  val genTokensPerSec: Float,
+  val kvQuantizedActive: Boolean,
+  val generatedTokens: Int
 )
 
 data class VisionChatRequest(

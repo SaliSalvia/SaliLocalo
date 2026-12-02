@@ -40,17 +40,21 @@ set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(WHISPER_CURL           OFF CACHE BOOL "" FORCE)
-# Cross-compiling for Android: never emit host-CPU tuned code.
+# Cross-compiling for Android arm64-v8a (Redmi Note 14 Pro 4G / Helio G100-Ultra):
+# Cortex-A76 + Cortex-A55 natively support ARMv8.2-A DotProd (UDOT/SDOT) and FP16,
+# giving 2-3.5x faster Q4_0/Q4_K_M/Q8_0 inference, while lacking ARMv9 I8MM/SME (KleidiAI).
 set(GGML_NATIVE          OFF CACHE BOOL "" FORCE)
-# The NDK OpenMP runtime is fragile; ggml's own thread pool drives the GEMM paths.
 set(GGML_OPENMP          OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_KLEIDIAI    OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ARM_ARCH    "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+set(CMAKE_C_FLAGS_RELEASE   "${CMAKE_C_FLAGS_RELEASE} -O3 -march=armv8.2-a+dotprod+fp16")
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -march=armv8.2-a+dotprod+fp16")
 # Static llama/ggml linked into one shared JNI library: a single .so in the APK.
 set(BUILD_SHARED_LIBS    OFF CACHE BOOL "" FORCE)
 
-# Optional GPU (Vulkan) build — OFF by default. A Vulkan-enabled ggml needs the
-# NDK shaderc pieces and grows the .so considerably; the default APK stays
-# CPU-only for maximum device compatibility (Mali GPUs included). Build a
-# Vulkan variant locally with -DSALVIA_ENABLE_VULKAN=ON.
+# Optional GPU (Vulkan) build — OFF by default. Mali-G57 MC2 shares LPDDR4X
+# memory bandwidth with CPU and has driver overhead; ARMv8.2 DotProd CPU is faster
+# and far more stable on Helio G100-Ultra.
 option(SALVIA_ENABLE_VULKAN "Build ggml with the Vulkan GPU backend" OFF)
 if(SALVIA_ENABLE_VULKAN)
   set(GGML_VULKAN ON CACHE BOOL "" FORCE)
@@ -62,7 +66,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp ${CMAKE_CURRENT_BINARY_
 
 add_library(salvia_llama SHARED salvia_llama_jni.cpp salvia_whisper_jni.cpp)
 
-target_compile_options(salvia_llama PRIVATE -fvisibility=hidden -O2)
+target_compile_options(salvia_llama PRIVATE -fvisibility=hidden -O3 -march=armv8.2-a+dotprod+fp16)
 # Never export symbols from the static third-party archives: both llama.cpp and
 # whisper.cpp embed ggml ABI details that must not interpose each other.
 target_link_options(salvia_llama PRIVATE "-Wl,--exclude-libs,ALL")

@@ -9,14 +9,16 @@ import androidx.room.RoomDatabase
   entities = [
     ChatSessionEntity::class,
     ChatMessageEntity::class,
-    ModelSlotEntity::class
+    ModelSlotEntity::class,
+    ImportedModelEntity::class
   ],
-  version = 1,
+  version = 2,
   exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
   abstract fun chatDao(): ChatDao
   abstract fun modelSlotDao(): ModelSlotDao
+  abstract fun importedModelDao(): ImportedModelDao
 
   companion object {
     @Volatile

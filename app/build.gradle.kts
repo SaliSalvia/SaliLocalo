@@ -19,20 +19,31 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // The target device (Redmi Note 14 Pro class) is arm64-v8a only; shipping a
-    // single ABI keeps the APK small and the native build fast.
-    ndk {
-      abiFilters.add("arm64-v8a")
-    }
-    externalNativeBuild {
-      cmake {
-        arguments += listOf("-DANDROID_STL=c++_static")
-        cppFlags += "-std=c++17"
+    val hasVendoredNativeSources =
+      file("src/main/cpp/llama.cpp/CMakeLists.txt").exists() &&
+        file("src/main/cpp/whisper.cpp/CMakeLists.txt").exists()
+    if (hasVendoredNativeSources) {
+      // The target device (Redmi Note 14 Pro 4G / Helio G100-Ultra) is arm64-v8a;
+      // shipping a single ABI keeps the APK small and the native build fast.
+      ndk {
+        abiFilters.add("arm64-v8a")
+      }
+      externalNativeBuild {
+        cmake {
+          arguments += listOf("-DANDROID_STL=c++_static")
+          cppFlags += listOf("-std=c++17", "-O3")
+        }
       }
     }
   }
 
   signingConfigs {
+    create("debugConfig") {
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = "android"
+    }
     // Release identity comes from the CI-provided keystore. The keystore itself is never
     // committed; see .github/workflows/build-android-apk.yml.
     val envKeystorePath = System.getenv("KEYSTORE_PATH")
@@ -58,9 +69,8 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.findByName("release")
     }
-    // Use Android Gradle Plugin's standard debug signing key. A custom ignored keystore made CI
-    // builds fail because the file was not present in a fresh checkout.
     debug {
+      signingConfig = signingConfigs.getByName("debugConfig")
       isDebuggable = true
       // JaCoCo instrumentation for the fast PR workflow’s coverage report.
       enableUnitTestCoverage = true
@@ -79,13 +89,18 @@ android {
     compose = true
     buildConfig = true
   }
-  externalNativeBuild {
-    cmake {
-      path = file("src/main/cpp/CMakeLists.txt")
-      version = "3.22.1"
+  val hasVendoredNativeSources =
+    file("src/main/cpp/llama.cpp/CMakeLists.txt").exists() &&
+      file("src/main/cpp/whisper.cpp/CMakeLists.txt").exists()
+  if (hasVendoredNativeSources) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+      }
     }
+    ndkVersion = "27.2.12479018"
   }
-  ndkVersion = "27.2.12479018"
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false

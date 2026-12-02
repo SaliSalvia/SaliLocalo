@@ -48,3 +48,21 @@ interface ModelSlotDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertOrUpdateSlot(slot: ModelSlotEntity)
 }
+
+@Dao
+interface ImportedModelDao {
+  @Query("SELECT * FROM imported_models ORDER BY importedAt DESC")
+  suspend fun getAllImportedModelsOnce(): List<ImportedModelEntity>
+
+  @Query("SELECT * FROM imported_models ORDER BY importedAt DESC")
+  fun getAllImportedModels(): Flow<List<ImportedModelEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertImportedModel(model: ImportedModelEntity)
+
+  @Query("UPDATE imported_models SET benchmarkTokPerSec = :tokPerSec WHERE uriString = :uriString")
+  suspend fun updateBenchmarkSpeed(uriString: String, tokPerSec: Float)
+
+  @Query("DELETE FROM imported_models WHERE uriString = :uriString")
+  suspend fun deleteByUri(uriString: String)
+}

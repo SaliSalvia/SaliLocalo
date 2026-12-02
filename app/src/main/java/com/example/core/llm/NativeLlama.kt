@@ -35,8 +35,11 @@ internal object NativeLlama {
 
   external fun nativeModelInfo(): Array<String>?
 
-  /** "cpu" or "cpu+gpu:<device>" — honest report of the compiled ggml backends. */
+  /** "cpu (arm64 dotprod+fp16)" or "cpu+gpu:<device>" — honest report of the compiled ggml backends. */
   external fun nativeBackendInfo(): String
+
+  /** Active KV cache quantization & pinning summary ("Q8_0+FA+BigCorePin", "F16", etc.). */
+  external fun nativeKvCacheInfo(): String
 
   external fun nativeGenerate(
     roles: Array<String>,
@@ -48,8 +51,24 @@ internal object NativeLlama {
     repeatPenalty: Float,
     nCtx: Int,
     nThreads: Int,
+    nPromptThreads: Int,
+    kvCacheQ8: Boolean,
+    pinBigCores: Boolean,
     callback: Any?
   ): String?
+
+  /**
+   * Synthetic on-device throughput benchmark on the currently loaded model.
+   * Returns [promptMs, genMs, promptTokPerSec, genTokPerSec, kvQ8Active, genTokens].
+   */
+  external fun nativeRunBenchmark(
+    nPromptTokens: Int,
+    nGenTokens: Int,
+    nThreads: Int,
+    nPromptThreads: Int,
+    kvCacheQ8: Boolean,
+    pinBigCores: Boolean
+  ): FloatArray?
 
   // --- Vision projector (mmproj) — optional capability ---------------------
 
@@ -70,6 +89,9 @@ internal object NativeLlama {
     repeatPenalty: Float,
     nCtx: Int,
     nThreads: Int,
+    nPromptThreads: Int,
+    kvCacheQ8: Boolean,
+    pinBigCores: Boolean,
     callback: Any?
   ): String?
 }

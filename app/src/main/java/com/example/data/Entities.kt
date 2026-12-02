@@ -56,3 +56,22 @@ data class ModelSlotEntity(
   val isLoaded: Boolean = true,
   val activePreset: String = "Redmi Note 14 Pro Turbo"
 )
+
+@Entity(tableName = "imported_models")
+data class ImportedModelEntity(
+  @PrimaryKey
+  val uriString: String,
+  val id: String,
+  val fileName: String,
+  val format: String,
+  val architecture: String,
+  val parameterCount: String,
+  val quantization: String,
+  val contextLength: Int,
+  val fileSizeFormatted: String,
+  val fileSizeBytes: Long,
+  val estimatedMemoryMb: Int,
+  val capabilitiesCsv: String,
+  val benchmarkTokPerSec: Float? = null,
+  val importedAt: Long = System.currentTimeMillis()
+)

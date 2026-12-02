@@ -311,6 +311,64 @@ fun SettingsHubScreen(
           steps = 6,
           onValueChange = { viewModel.updateGenerationParams(genParams.copy(threads = it.toInt())) }
         )
+        ParamSlider(
+          label = AppStrings.genPromptThreads(uiState.appLanguage),
+          valueText = genParams.promptThreads.toString(),
+          value = genParams.promptThreads.toFloat(),
+          range = 1f..8f,
+          steps = 6,
+          onValueChange = { viewModel.updateGenerationParams(genParams.copy(promptThreads = it.toInt())) }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = AppStrings.genKvCacheQ8(uiState.appLanguage),
+            color = TextSecondary,
+            fontSize = 11.5.sp,
+            modifier = Modifier.weight(1f)
+          )
+          Switch(
+            checked = genParams.kvCacheQuantized,
+            onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(kvCacheQuantized = it)) },
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = BackgroundPitchBlack,
+              checkedTrackColor = TurboActiveGreen,
+              uncheckedThumbColor = TextTertiary,
+              uncheckedTrackColor = SurfaceCardBorder
+            ),
+            modifier = Modifier.testTag("kv_cache_q8_switch")
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = AppStrings.genBigCorePinning(uiState.appLanguage),
+            color = TextSecondary,
+            fontSize = 11.5.sp,
+            modifier = Modifier.weight(1f)
+          )
+          Switch(
+            checked = genParams.bigCorePinning,
+            onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(bigCorePinning = it)) },
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = BackgroundPitchBlack,
+              checkedTrackColor = NeonPinkPrimary,
+              uncheckedThumbColor = TextTertiary,
+              uncheckedTrackColor = SurfaceCardBorder
+            ),
+            modifier = Modifier.testTag("big_core_pinning_switch")
+          )
+        }
 
         Spacer(modifier = Modifier.height(6.dp))
 

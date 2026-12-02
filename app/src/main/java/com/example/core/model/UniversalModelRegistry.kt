@@ -2,8 +2,11 @@ package com.example.core.model
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.data.ImportedModelDao
+import com.example.data.ImportedModelEntity
 import com.example.files.FileInspector
 import com.example.gguf.GgufParser
 import kotlinx.coroutines.Dispatchers
@@ -12,13 +15,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
-class UniversalModelRegistry(private val context: Context) {
+class UniversalModelRegistry(
+  private val context: Context,
+  private val importedModelDao: ImportedModelDao? = null
+) {
 
   private val _storedModels = MutableStateFlow<List<ModelMetadata>>(emptyList())
   val storedModels: StateFlow<List<ModelMetadata>> = _storedModels.asStateFlow()
 
   private val _loadedModels = MutableStateFlow<Map<ModelCapability, ModelMetadata>>(emptyMap())
   val loadedModels: StateFlow<Map<ModelCapability, ModelMetadata>> = _loadedModels.asStateFlow()
+
+  private var catalogPresets: List<ModelMetadata> = emptyList()
 
   init {
     initializeDefaultProfiles()
@@ -159,13 +167,45 @@ class UniversalModelRegistry(private val context: Context) {
       )
     )
 
+    catalogPresets = presets
     _storedModels.value = presets
     _loadedModels.value = emptyMap()
+  }
+
+  /**
+   * Restores user-imported models persisted in Room across app restarts and keeps
+   * catalog recommendations below them.
+   */
+  suspend fun restorePersistedModels() = withContext(Dispatchers.IO) {
+    val dao = importedModelDao ?: return@withContext
+    val persisted = dao.getAllImportedModelsOnce().map { entity -> entity.toMetadata() }
+    if (persisted.isEmpty()) return@withContext
+
+    val currentLoadedPaths = _loadedModels.value.values.map { it.filePath }.toSet()
+    val mergedImported = persisted.map { item ->
+      if (item.filePath in currentLoadedPaths) item.copy(isLoaded = true) else item
+    }
+    val importedPaths = mergedImported.map { it.filePath }.toSet()
+    val remaining = _storedModels.value.filter { model ->
+      model.id.startsWith("preset_") || model.filePath !in importedPaths
+    }.filter { !it.id.startsWith("preset_") }
+
+    _storedModels.value = mergedImported + remaining + catalogPresets
   }
 
   suspend fun registerImportedFile(uri: Uri): ModelMetadata? = withContext(Dispatchers.IO) {
     var name = "unknown_model"
     var sizeBytes = 0L
+
+    // Request persistent SAF read permission so imported models stay accessible after reboot.
+    try {
+      context.contentResolver.takePersistableUriPermission(
+        uri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION
+      )
+    } catch (_: SecurityException) {
+    } catch (_: Exception) {
+    }
 
     try {
       context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -252,14 +292,94 @@ class UniversalModelRegistry(private val context: Context) {
     // Re-importing the same document must update one row, not create duplicate
     // entries that point at the same weights.
     val previous = _storedModels.value.find { it.filePath == uri.toString() }
-    if (previous != null) {
-      val refreshed = imported.copy(id = previous.id, isLoaded = previous.isLoaded)
-      _storedModels.value = listOf(refreshed) + _storedModels.value.filter { it.id != previous.id }
-      return@withContext refreshed
+    val finalEntry = if (previous != null) {
+      imported.copy(
+        id = previous.id,
+        isLoaded = previous.isLoaded,
+        benchmarkTokPerSec = previous.benchmarkTokPerSec
+      )
+    } else {
+      imported
     }
 
-    _storedModels.value = listOf(imported) + _storedModels.value
-    imported
+    importedModelDao?.upsertImportedModel(finalEntry.toEntity())
+    _storedModels.value = listOf(finalEntry) + _storedModels.value.filter { it.id != finalEntry.id }
+    finalEntry
+  }
+
+  suspend fun updateBenchmarkSpeed(uriString: String, tokPerSec: Float) = withContext(Dispatchers.IO) {
+    importedModelDao?.updateBenchmarkSpeed(uriString, tokPerSec)
+    _storedModels.value = _storedModels.value.map {
+      if (it.filePath == uriString) it.copy(benchmarkTokPerSec = tokPerSec) else it
+    }
+    _loadedModels.value = _loadedModels.value.mapValues { (_, model) ->
+      if (model.filePath == uriString) model.copy(benchmarkTokPerSec = tokPerSec) else model
+    }
+  }
+
+  suspend fun removeImportedModel(modelId: String): Boolean = withContext(Dispatchers.IO) {
+    if (modelId.startsWith("preset_")) return@withContext false
+    val target = _storedModels.value.find { it.id == modelId } ?: return@withContext false
+    if (target.filePath.startsWith("content:")) {
+      importedModelDao?.deleteByUri(target.filePath)
+      try {
+        context.contentResolver.releasePersistableUriPermission(
+          Uri.parse(target.filePath),
+          Intent.FLAG_GRANT_READ_URI_PERMISSION
+        )
+      } catch (_: Exception) {
+      }
+    }
+    _storedModels.value = _storedModels.value.filter { it.id != modelId }
+    _loadedModels.value = _loadedModels.value.filterValues { it.id != modelId }
+    true
+  }
+
+  private fun ModelMetadata.toEntity(): ImportedModelEntity = ImportedModelEntity(
+    uriString = filePath,
+    id = id,
+    fileName = fileName,
+    format = format.name,
+    architecture = architecture,
+    parameterCount = parameterCount,
+    quantization = quantization,
+    contextLength = contextLength,
+    fileSizeFormatted = fileSizeFormatted,
+    fileSizeBytes = fileSizeBytes,
+    estimatedMemoryMb = estimatedMemoryMb,
+    capabilitiesCsv = capabilities.joinToString(",") { it.name },
+    benchmarkTokPerSec = benchmarkTokPerSec
+  )
+
+  private fun ImportedModelEntity.toMetadata(): ModelMetadata {
+    val parsedFormat = runCatching { ModelFormat.valueOf(format) }.getOrDefault(ModelFormat.GGUF)
+    val parsedCaps = capabilitiesCsv.split(',')
+      .mapNotNull { token -> token.trim().takeIf(String::isNotEmpty)?.let { runCatching { ModelCapability.valueOf(it) }.getOrNull() } }
+      .ifEmpty { listOf(ModelCapability.TEXT) }
+    val safety = evaluateMemorySafety(estimatedMemoryMb)
+    val compat = when (safety) {
+      MemorySafetyStatus.CRITICAL -> CompatibilityLevel.UNSUPPORTED
+      MemorySafetyStatus.HIGH -> CompatibilityLevel.LIMITED
+      else -> CompatibilityLevel.READY
+    }
+    return ModelMetadata(
+      id = id,
+      fileName = fileName,
+      filePath = uriString,
+      format = parsedFormat,
+      architecture = architecture,
+      parameterCount = parameterCount,
+      quantization = quantization,
+      contextLength = contextLength,
+      fileSizeFormatted = fileSizeFormatted,
+      fileSizeBytes = fileSizeBytes,
+      estimatedMemoryMb = estimatedMemoryMb,
+      capabilities = parsedCaps,
+      compatibility = compat,
+      compatibilityReason = "ارزیابی بر اساس مشخصات حافظه گوشی (${safety.titleFa})",
+      isLoaded = false,
+      benchmarkTokPerSec = benchmarkTokPerSec
+    )
   }
 
   fun evaluateMemorySafety(modelMb: Int): MemorySafetyStatus {

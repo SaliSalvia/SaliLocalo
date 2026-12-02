@@ -20,18 +20,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Launch
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -66,6 +73,10 @@ fun PerformanceHubScreen(
   val uiState by viewModel.uiState.collectAsState()
   val profile = uiState.deviceProfile
 
+  LaunchedEffect(Unit) {
+    viewModel.refreshHyperOsStatus()
+  }
+
   Column(
     modifier = modifier
       .fillMaxSize()
@@ -97,7 +108,7 @@ fun PerformanceHubScreen(
       Spacer(modifier = Modifier.width(10.dp))
 
       Button(
-        onClick = { viewModel.loadHardwareTelemetry() },
+        onClick = { viewModel.refreshHyperOsStatus() },
         colors = ButtonDefaults.buttonColors(containerColor = SurfaceCard),
         shape = RoundedCornerShape(12.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp)
@@ -256,6 +267,134 @@ fun PerformanceHubScreen(
                 lineHeight = 16.sp
               )
             }
+          }
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // HyperOS Background Protection & Autostart Card
+    val batteryExempt = uiState.isBatteryOptimizationIgnored
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("hyperos_protection_card"),
+      colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+      border = androidx.compose.foundation.BorderStroke(
+        1.dp,
+        if (batteryExempt) TurboActiveGreen.copy(alpha = 0.6f) else HyperOsOrange.copy(alpha = 0.7f)
+      ),
+      shape = RoundedCornerShape(14.dp)
+    ) {
+      Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+              imageVector = if (batteryExempt) Icons.Default.CheckCircle else Icons.Default.BatterySaver,
+              contentDescription = null,
+              tint = if (batteryExempt) TurboActiveGreen else HyperOsOrange,
+              modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "پایداری پس‌زمینه HyperOS / شیائومی",
+              color = TextPrimary,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(6.dp))
+              .background(
+                if (batteryExempt) TurboActiveGreen.copy(alpha = 0.15f)
+                else HyperOsOrange.copy(alpha = 0.18f)
+              )
+              .padding(horizontal = 8.dp, vertical = 3.dp)
+          ) {
+            Text(
+              text = if (batteryExempt) "بدون محدودیت ✓" else "نیازمند تنظیم ⚠️",
+              color = if (batteryExempt) TurboActiveGreen else HyperOsOrange,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+          text = if (batteryExempt) {
+            "معافیت باتری اندروید فعال است و سرویس پیش‌زمینه (Foreground Service + WakeLock) حین استنتاج و بنچمارک روشن می‌ماند. در شیائومی، فعال‌بودن Autostart نیز از بستن برنامه در پاسخ‌های طولانی جلوگیری می‌کند."
+          } else {
+            "در HyperOS، مدیریت باتری می‌تواند پردازش مدل‌های محلی را حین پاسخ‌های طولانی کند یا متوقف کند. «بهینه‌سازی باتری» را روی «بدون محدودیت» بگذارید و Autostart را فعال کنید."
+          },
+          color = TextSecondary,
+          fontSize = 11.5.sp,
+          lineHeight = 17.sp
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Button(
+            onClick = { viewModel.openHyperOsBatterySettings() },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (batteryExempt) SurfaceObsidian else HyperOsOrange
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("hyperos_battery_settings_button")
+          ) {
+            Icon(
+              Icons.Default.Launch,
+              contentDescription = null,
+              tint = if (batteryExempt) HyperOsOrange else BackgroundPitchBlack,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "تنظیمات باتری",
+              color = if (batteryExempt) TextPrimary else BackgroundPitchBlack,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1
+            )
+          }
+
+          OutlinedButton(
+            onClick = { viewModel.openHyperOsAutostartSettings() },
+            border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("hyperos_autostart_settings_button")
+          ) {
+            Icon(
+              Icons.Default.Launch,
+              contentDescription = null,
+              tint = NeonPinkLight,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "فعال‌سازی Autostart",
+              color = NeonPinkLight,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1
+            )
           }
         }
       }
@@ -466,7 +605,11 @@ fun PerformanceHubScreen(
           horizontalArrangement = Arrangement.SpaceBetween
         ) {
           Text(text = "حجم فایل مدل: ${uiState.textSlotModel.sizeFormatted}", color = TextTertiary, fontSize = 11.sp)
-          Text(text = "KV cache واقعی: پس از اتصال runtime", color = TextTertiary, fontSize = 11.sp)
+          Text(
+            text = "KV: ${uiState.kvCacheInfoLabel} • قفل هسته: ${if (uiState.generationParams.bigCorePinning) "فعال" else "خاموش"}",
+            color = TurboActiveGreen,
+            fontSize = 10.5.sp
+          )
         }
       }
     }
@@ -589,23 +732,195 @@ fun PerformanceHubScreen(
 
     Spacer(modifier = Modifier.height(16.dp))
 
-    // A performance number is not shown until a real local model runtime can be benchmarked.
+    val bench = uiState.benchmarkState
+    val canStartBenchmark = uiState.textSlotModel.isLoaded &&
+      !uiState.isStreaming &&
+      !uiState.isGeneratingImage &&
+      !bench.isRunning
+
+    if (bench.isRunning) {
+      Card(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = 10.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.6f)),
+        shape = RoundedCornerShape(12.dp)
+      ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+          Text(
+            text = bench.currentStepLabel ?: "در حال اجرای بنچمارک واقعی…",
+            color = NeonPinkLight,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          LinearProgressIndicator(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(6.dp)
+              .clip(CircleShape),
+            color = NeonPinkPrimary,
+            trackColor = SurfaceCardBorder
+          )
+        }
+      }
+    }
+
+    if (bench.samples.isNotEmpty()) {
+      Card(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = 12.dp)
+          .testTag("benchmark_results_card"),
+        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        border = androidx.compose.foundation.BorderStroke(1.dp, TurboActiveGreen.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(14.dp)
+      ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "نتایج واقعی بنچمارک ۲ تا ۶ نخ",
+              color = TextPrimary,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Bold
+            )
+            if (bench.batteryTempStartCelsius != null && bench.batteryTempEndCelsius != null) {
+              val delta = bench.batteryTempEndCelsius - bench.batteryTempStartCelsius
+              Text(
+                text = String.format(java.util.Locale.US, "دما: %.1f→%.1f°C (%+.1f°)", bench.batteryTempStartCelsius, bench.batteryTempEndCelsius, delta),
+                color = if (delta >= 2.5f) HyperOsOrange else TextSecondary,
+                fontSize = 10.5.sp
+              )
+            }
+          }
+
+          bench.samples.forEach { sample ->
+            val isOptimal = bench.selection?.optimalGenThreads == sample.threads
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isOptimal) TurboActiveGreen.copy(alpha = 0.12f) else SurfaceObsidian)
+                .border(
+                  1.dp,
+                  if (isOptimal) TurboActiveGreen.copy(alpha = 0.7f) else SurfaceCardBorder,
+                  RoundedCornerShape(8.dp)
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Text(
+                    text = "${sample.threads} نخ",
+                    color = TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                  )
+                  if (isOptimal) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = "بهینه ✓",
+                      color = TurboActiveGreen,
+                      fontSize = 10.5.sp,
+                      fontWeight = FontWeight.Bold
+                    )
+                  }
+                }
+                Text(
+                  text = String.format(
+                    java.util.Locale.US,
+                    "پرامپت (TTFT %d ms): %.1f t/s",
+                    sample.promptMs,
+                    sample.promptTokensPerSec
+                  ),
+                  color = TextSecondary,
+                  fontSize = 10.5.sp
+                )
+              }
+
+              Column(horizontalAlignment = Alignment.End) {
+                Text(
+                  text = String.format(java.util.Locale.US, "%.1f tok/s", sample.genTokensPerSec),
+                  color = if (isOptimal) TurboActiveGreen else NeonPinkLight,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold
+                )
+                Text(
+                  text = if (sample.kvQ8Active) "KV Q8_0" else "KV F16",
+                  color = TextTertiary,
+                  fontSize = 9.5.sp
+                )
+              }
+            }
+          }
+
+          bench.selection?.let { sel ->
+            Text(
+              text = String.format(
+                java.util.Locale.US,
+                "تنظیم خودکار اعمال‌شده: %d نخ تولید (%.1f tok/s) • %d نخ پردازش پرامپت (%.1f tok/s) • پروفایل %s",
+                sel.optimalGenThreads,
+                sel.peakGenTokPerSec,
+                sel.optimalPromptThreads,
+                sel.peakPromptTokPerSec,
+                sel.recommendedMode.title
+              ),
+              color = TurboActiveGreen,
+              fontSize = 11.sp,
+              lineHeight = 16.sp
+            )
+          }
+          bench.errorMessage?.let { err ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Default.Warning, contentDescription = null, tint = HyperOsOrange, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(text = err, color = HyperOsOrange, fontSize = 10.5.sp)
+            }
+          }
+        }
+      }
+    }
+
     Button(
-      onClick = {},
-      enabled = false,
-      colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
+      onClick = {
+        if (bench.isRunning) {
+          viewModel.stopBenchmark()
+        } else {
+          viewModel.runOnDeviceBenchmark()
+        }
+      },
+      enabled = bench.isRunning || canStartBenchmark,
+      colors = ButtonDefaults.buttonColors(
+        containerColor = if (bench.isRunning) PerformanceBeastRed else NeonPinkPrimary,
+        disabledContainerColor = SurfaceCardBorder
+      ),
       shape = RoundedCornerShape(12.dp),
       modifier = Modifier
         .fillMaxWidth()
-        .height(48.dp)
+        .height(50.dp)
         .testTag("run_benchmark_button")
     ) {
-      Icon(Icons.Default.Speed, contentDescription = null, tint = BackgroundPitchBlack)
+      Icon(
+        imageVector = if (bench.isRunning) Icons.Default.Stop else Icons.Default.Speed,
+        contentDescription = null,
+        tint = BackgroundPitchBlack
+      )
       Spacer(modifier = Modifier.width(8.dp))
       Text(
-        text = "بنچمارک TTFT و توکن/ثانیه پس از اتصال runtime واقعی فعال می‌شود",
+        text = when {
+          bench.isRunning -> "توقف بنچمارک"
+          uiState.textSlotModel.isLoaded -> "بنچمارک واقعی ۲ تا ۶ نخ و تنظیم خودکار"
+          else -> "برای بنچمارک واقعی ابتدا یک مدل GGUF بارگذاری کنید"
+        },
         color = BackgroundPitchBlack,
-        fontSize = 13.sp,
+        fontSize = 12.5.sp,
         fontWeight = FontWeight.Bold
       )
     }

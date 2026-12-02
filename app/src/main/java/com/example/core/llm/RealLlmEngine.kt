@@ -195,6 +195,50 @@ class RealLlmEngine(
 
   fun cancel() = backend.cancel()
 
+  fun kvCacheInfo(): String = try {
+    backend.kvCacheInfo()
+  } catch (_: Throwable) {
+    "F16"
+  }
+
+  sealed class BenchmarkOutcome {
+    data class Success(val result: NativeBenchmarkResult) : BenchmarkOutcome()
+    data class Failure(val reason: String) : BenchmarkOutcome()
+  }
+
+  fun runBenchmark(
+    promptTokens: Int = 128,
+    genTokens: Int = 32,
+    threads: Int,
+    promptThreads: Int,
+    kvCacheQuantized: Boolean,
+    bigCorePinning: Boolean
+  ): BenchmarkOutcome {
+    if (!isLoaded) {
+      return BenchmarkOutcome.Failure("no model loaded")
+    }
+    if (!backend.isAvailable()) {
+      return BenchmarkOutcome.Failure("native library unavailable")
+    }
+    return try {
+      val res = backend.runBenchmark(
+        promptTokens = promptTokens,
+        genTokens = genTokens,
+        threads = threads.coerceIn(1, 8),
+        promptThreads = promptThreads.coerceIn(threads.coerceIn(1, 8), 8),
+        kvCacheQuantized = kvCacheQuantized,
+        bigCorePinning = bigCorePinning
+      )
+      if (res == null) {
+        BenchmarkOutcome.Failure("benchmark returned no measurements")
+      } else {
+        BenchmarkOutcome.Success(res)
+      }
+    } catch (t: Throwable) {
+      BenchmarkOutcome.Failure(t.message ?: "benchmark failed")
+    }
+  }
+
   /** True when a vision projector (mmproj) is attached to the loaded model. */
   fun isVisionReady(): Boolean = try {
     backend.isVisionReady()

@@ -12,6 +12,9 @@ class GenerationParamsTest {
     assertEquals(GenerationParams.DEFAULT_TEMPERATURE, p.temperature, 1e-6f)
     assertTrue(p.contextTokens in 512..8192)
     assertTrue(p.threads in 1..8)
+    assertTrue(p.promptThreads in p.threads..8)
+    assertTrue(p.kvCacheQuantized)
+    assertTrue(p.bigCorePinning)
     assertTrue(p.maxTokens in 16..4096)
   }
 
@@ -24,7 +27,8 @@ class GenerationParamsTest {
       maxTokens = 1_000_000,
       repeatPenalty = 0.1f,
       contextTokens = 1,
-      threads = 64
+      threads = 64,
+      promptThreads = 2
     ).sanitized()
 
     assertEquals(2f, p.temperature, 1e-6f)
@@ -35,6 +39,7 @@ class GenerationParamsTest {
     assertEquals(1f, p.repeatPenalty, 1e-6f)
     assertEquals(512, p.contextTokens)
     assertEquals(8, p.threads)
+    assertEquals(8, p.promptThreads)
   }
 
   @Test

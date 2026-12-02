@@ -1391,7 +1391,11 @@ fun MainChatScreen(
       onSelectMode = { mode ->
         viewModel.setPerformanceMode(mode)
       },
-      onDismiss = { viewModel.toggleXiaomiTuning(false) }
+      onDismiss = { viewModel.toggleXiaomiTuning(false) },
+      isBatteryOptimizationIgnored = uiState.isBatteryOptimizationIgnored,
+      kvCacheLabel = uiState.kvCacheInfoLabel,
+      onOpenBatterySettings = { viewModel.openHyperOsBatterySettings() },
+      onOpenAutostartSettings = { viewModel.openHyperOsAutostartSettings() }
     )
   }
 

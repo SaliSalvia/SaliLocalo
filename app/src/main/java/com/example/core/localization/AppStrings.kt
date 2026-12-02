@@ -178,6 +178,9 @@ object AppStrings {
   fun genMaxTokens(lang: AppLanguage) = if (lang == AppLanguage.FA) "حداکثر توکن پاسخ" else "Max answer tokens"
   fun genRepeatPenalty(lang: AppLanguage) = if (lang == AppLanguage.FA) "جریمهٔ تکرار" else "Repeat penalty"
   fun genContext(lang: AppLanguage) = if (lang == AppLanguage.FA) "پنجرهٔ زمینه (Context)" else "Context window"
-  fun genThreads(lang: AppLanguage) = if (lang == AppLanguage.FA) "تعداد نخ پردازنده" else "CPU threads"
+  fun genThreads(lang: AppLanguage) = if (lang == AppLanguage.FA) "نخ‌های تولید پاسخ (Decode)" else "Decode CPU threads"
+  fun genPromptThreads(lang: AppLanguage) = if (lang == AppLanguage.FA) "نخ‌های پردازش پرامپت (Prefill)" else "Prompt prefill threads"
+  fun genKvCacheQ8(lang: AppLanguage) = if (lang == AppLanguage.FA) "کش KV کوانتایز Q8_0 + Flash Attention" else "Q8_0 KV cache + Flash Attention"
+  fun genBigCorePinning(lang: AppLanguage) = if (lang == AppLanguage.FA) "قفل روی هسته‌های پرقدرت (2×A76)" else "Pin workers to big cores"
   fun genReset(lang: AppLanguage) = if (lang == AppLanguage.FA) "بازگشت به پیش‌فرض امن" else "Reset to safe defaults"
 }

@@ -78,6 +78,30 @@ class RealLlmEngineTest {
       arrayOf("TestModel", "qwen2", "4096", "32000", "chatml")
 
     override fun lastStats(): FloatArray = floatArrayOf(12f, 100f, 5f, 500f, 10f)
+
+    var lastBenchmarkArgs: List<Any>? = null
+
+    override fun kvCacheInfo(): String = "Q8_0 (Flash Attention)"
+
+    override fun runBenchmark(
+      promptTokens: Int,
+      genTokens: Int,
+      threads: Int,
+      promptThreads: Int,
+      kvCacheQuantized: Boolean,
+      bigCorePinning: Boolean
+    ): NativeBenchmarkResult? {
+      if (!loaded) return null
+      lastBenchmarkArgs = listOf(promptTokens, genTokens, threads, promptThreads, kvCacheQuantized, bigCorePinning)
+      return NativeBenchmarkResult(
+        promptMs = 420f,
+        genMs = 2000f,
+        promptTokensPerSec = 45.2f,
+        genTokensPerSec = 16.0f,
+        kvQuantizedActive = kvCacheQuantized,
+        generatedTokens = genTokens
+      )
+    }
   }
 
   private fun engineWith(
@@ -259,5 +283,37 @@ class RealLlmEngineTest {
     }
     assertNotNull(thrown)
     assertNull(null) // keep assertion count explicit
+  }
+
+  @Test
+  fun `benchmark requires loaded model and forwards clamped thread counts`() {
+    val backend = FakeBackend()
+    val engine = engineWith(backend)
+
+    val unloadedOutcome = engine.runBenchmark(
+      threads = 4,
+      promptThreads = 6,
+      kvCacheQuantized = true,
+      bigCorePinning = true
+    )
+    assertTrue(unloadedOutcome is RealLlmEngine.BenchmarkOutcome.Failure)
+
+    engine.loadFromFileDescriptor(1)
+    assertEquals("Q8_0 (Flash Attention)", engine.kvCacheInfo())
+
+    val loadedOutcome = engine.runBenchmark(
+      promptTokens = 96,
+      genTokens = 32,
+      threads = 16,
+      promptThreads = 2,
+      kvCacheQuantized = true,
+      bigCorePinning = true
+    )
+    assertTrue(loadedOutcome is RealLlmEngine.BenchmarkOutcome.Success)
+    loadedOutcome as RealLlmEngine.BenchmarkOutcome.Success
+    assertEquals(16.0f, loadedOutcome.result.genTokensPerSec, 1e-6f)
+    assertTrue(loadedOutcome.result.kvQuantizedActive)
+    // threads clamped to 8, promptThreads clamped to >= threads (8)
+    assertEquals(listOf(96, 32, 8, 8, true, true), backend.lastBenchmarkArgs)
   }
 }

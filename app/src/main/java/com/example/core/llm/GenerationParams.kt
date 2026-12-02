@@ -16,7 +16,10 @@ data class GenerationParams(
   val maxTokens: Int = DEFAULT_MAX_TOKENS,
   val repeatPenalty: Float = DEFAULT_REPEAT_PENALTY,
   val contextTokens: Int = DEFAULT_CONTEXT_TOKENS,
-  val threads: Int = DEFAULT_THREADS
+  val threads: Int = DEFAULT_THREADS,
+  val promptThreads: Int = DEFAULT_PROMPT_THREADS,
+  val kvCacheQuantized: Boolean = DEFAULT_KV_CACHE_QUANTIZED,
+  val bigCorePinning: Boolean = DEFAULT_BIG_CORE_PINNING
 ) {
 
   fun sanitized(): GenerationParams {
@@ -26,6 +29,8 @@ data class GenerationParams(
     // llama_decode when the KV slots ran out at the end of the reply.
     val answerCeiling = minOf(4096, (safeContext * 0.75f).toInt()).coerceAtLeast(16)
     val safeMaxTokens = maxTokens.coerceIn(16, answerCeiling)
+    val safeThreads = threads.coerceIn(1, 8)
+    val safePromptThreads = promptThreads.coerceIn(safeThreads, 8)
     return copy(
       temperature = temperature.coerceIn(0f, 2f),
       topP = topP.coerceIn(0.05f, 1f),
@@ -33,12 +38,13 @@ data class GenerationParams(
       maxTokens = safeMaxTokens,
       repeatPenalty = repeatPenalty.coerceIn(1f, 2f),
       contextTokens = safeContext,
-      threads = threads.coerceIn(1, 8)
+      threads = safeThreads,
+      promptThreads = safePromptThreads
     )
   }
 
   companion object {
-    // Conservative defaults for a Redmi Note 14 Pro class device (Helio G100-Ultra).
+    // Optimized defaults for Redmi Note 14 Pro 4G (Helio G100-Ultra: 2x A76 + 6x A55, LPDDR4X).
     const val DEFAULT_TEMPERATURE = 0.7f
     const val DEFAULT_TOP_P = 0.9f
     const val DEFAULT_TOP_K = 40
@@ -46,7 +52,9 @@ data class GenerationParams(
     const val DEFAULT_REPEAT_PENALTY = 1.1f
     const val DEFAULT_CONTEXT_TOKENS = 2048
     const val DEFAULT_THREADS = 4
-
+    const val DEFAULT_PROMPT_THREADS = 6
+    const val DEFAULT_KV_CACHE_QUANTIZED = true
+    const val DEFAULT_BIG_CORE_PINNING = true
 
     const val KEY_TEMPERATURE = "gen_temperature"
     const val KEY_TOP_P = "gen_top_p"
@@ -55,6 +63,9 @@ data class GenerationParams(
     const val KEY_REPEAT_PENALTY = "gen_repeat_penalty"
     const val KEY_CONTEXT_TOKENS = "gen_context_tokens"
     const val KEY_THREADS = "gen_threads"
+    const val KEY_PROMPT_THREADS = "gen_prompt_threads"
+    const val KEY_KV_CACHE_QUANTIZED = "gen_kv_cache_quantized"
+    const val KEY_BIG_CORE_PINNING = "gen_big_core_pinning"
   }
 }
 
@@ -68,7 +79,10 @@ class GenerationParamsStore(private val prefs: SharedPreferences) {
     maxTokens = prefs.getInt(GenerationParams.KEY_MAX_TOKENS, GenerationParams.DEFAULT_MAX_TOKENS),
     repeatPenalty = prefs.getFloat(GenerationParams.KEY_REPEAT_PENALTY, GenerationParams.DEFAULT_REPEAT_PENALTY),
     contextTokens = prefs.getInt(GenerationParams.KEY_CONTEXT_TOKENS, GenerationParams.DEFAULT_CONTEXT_TOKENS),
-    threads = prefs.getInt(GenerationParams.KEY_THREADS, GenerationParams.DEFAULT_THREADS)
+    threads = prefs.getInt(GenerationParams.KEY_THREADS, GenerationParams.DEFAULT_THREADS),
+    promptThreads = prefs.getInt(GenerationParams.KEY_PROMPT_THREADS, GenerationParams.DEFAULT_PROMPT_THREADS),
+    kvCacheQuantized = prefs.getBoolean(GenerationParams.KEY_KV_CACHE_QUANTIZED, GenerationParams.DEFAULT_KV_CACHE_QUANTIZED),
+    bigCorePinning = prefs.getBoolean(GenerationParams.KEY_BIG_CORE_PINNING, GenerationParams.DEFAULT_BIG_CORE_PINNING)
   ).sanitized()
 
   fun save(params: GenerationParams) {
@@ -81,6 +95,9 @@ class GenerationParamsStore(private val prefs: SharedPreferences) {
       .putFloat(GenerationParams.KEY_REPEAT_PENALTY, p.repeatPenalty)
       .putInt(GenerationParams.KEY_CONTEXT_TOKENS, p.contextTokens)
       .putInt(GenerationParams.KEY_THREADS, p.threads)
+      .putInt(GenerationParams.KEY_PROMPT_THREADS, p.promptThreads)
+      .putBoolean(GenerationParams.KEY_KV_CACHE_QUANTIZED, p.kvCacheQuantized)
+      .putBoolean(GenerationParams.KEY_BIG_CORE_PINNING, p.bigCorePinning)
       .apply()
   }
 
@@ -93,6 +110,9 @@ class GenerationParamsStore(private val prefs: SharedPreferences) {
       .remove(GenerationParams.KEY_REPEAT_PENALTY)
       .remove(GenerationParams.KEY_CONTEXT_TOKENS)
       .remove(GenerationParams.KEY_THREADS)
+      .remove(GenerationParams.KEY_PROMPT_THREADS)
+      .remove(GenerationParams.KEY_KV_CACHE_QUANTIZED)
+      .remove(GenerationParams.KEY_BIG_CORE_PINNING)
       .apply()
   }
 }

@@ -46,9 +46,13 @@ import com.example.gguf.GgufInferenceEngine
 import com.example.gguf.GgufMetadata
 import com.example.gguf.GgufParser
 import com.example.gguf.LoadedSlotInfo
+import com.example.hardware.BenchmarkAutoSelection
 import com.example.hardware.DeviceTuningProfile
 import com.example.hardware.HardwareTelemetry
+import com.example.hardware.HyperOsSettingsHelper
+import com.example.hardware.InferenceWakeCoordinator
 import com.example.hardware.PerformanceMode
+import com.example.hardware.ThreadBenchmarkSample
 import com.example.hardware.XiaomiOptimizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +88,16 @@ data class LiveStreamState(
   val answer: String = "",
   val thinkingDurationMs: Long = 0L,
   val tokensPerSecond: Float = 0f
+)
+
+data class BenchmarkUiState(
+  val isRunning: Boolean = false,
+  val currentStepLabel: String? = null,
+  val samples: List<ThreadBenchmarkSample> = emptyList(),
+  val selection: BenchmarkAutoSelection? = null,
+  val batteryTempStartCelsius: Float? = null,
+  val batteryTempEndCelsius: Float? = null,
+  val errorMessage: String? = null
 )
 
 data class ChatUiState(
@@ -127,7 +142,10 @@ data class ChatUiState(
   val activeContextTokens: Int = GenerationParams.DEFAULT_CONTEXT_TOKENS,
   val resourceSnapshot: ResourceSnapshot? = null,
   val generationParams: GenerationParams = GenerationParams(),
-  val appLanguage: AppLanguage = AppLanguage.FA
+  val appLanguage: AppLanguage = AppLanguage.FA,
+  val isBatteryOptimizationIgnored: Boolean = false,
+  val kvCacheInfoLabel: String = "Q8_0 + Flash Attention",
+  val benchmarkState: BenchmarkUiState = BenchmarkUiState()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -135,7 +153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val db = AppDatabase.getDatabase(application)
   private val chatDao = db.chatDao()
 
-  val modelRegistry = UniversalModelRegistry(application)
+  val modelRegistry = UniversalModelRegistry(application, db.importedModelDao())
   val ragEngine = LocalRagEngine()
   val audioEngine = AudioEngine(application)
   val modelLruCache = ModelLruCache(maxLoadedModelsCount = 2, maxTotalMemoryMb = 8000)
@@ -170,6 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private var activeGenerationJob: Job? = null
   private var activeImageGenerationJob: Job? = null
+  private var benchmarkJob: Job? = null
   private var imageGenerationToken: Long = 0L
   private var messagesObservationJob: Job? = null
 
@@ -182,8 +201,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       appLanguage = initialLang,
       generationParams = initialParams,
       activeContextTokens = initialParams.contextTokens,
-      ttsSpeed = savedTtsSpeed
+      ttsSpeed = savedTtsSpeed,
+      isBatteryOptimizationIgnored = HyperOsSettingsHelper.isIgnoringBatteryOptimizations(application)
     )
+
+    InferenceWakeCoordinator.onStopRequested = {
+      stopGeneration()
+      stopBenchmark()
+    }
+
+    viewModelScope.launch(Dispatchers.IO) {
+      modelRegistry.restorePersistedModels()
+    }
 
     loadHardwareTelemetry()
     observeSessions()
@@ -241,13 +270,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tempCelsius = telem.batteryTempCelsius,
         availRamGb = telem.availRamGb
       )
+      val batteryIgnored = HyperOsSettingsHelper.isIgnoringBatteryOptimizations(getApplication())
       withContext(Dispatchers.Main) {
         _uiState.value = _uiState.value.copy(
           telemetry = telem,
           deviceProfile = profile,
           deviceTuning = tuning,
-          advisorInsights = insights
+          advisorInsights = insights,
+          isBatteryOptimizationIgnored = batteryIgnored
         )
+      }
+    }
+  }
+
+  fun refreshHyperOsStatus() {
+    val ignored = HyperOsSettingsHelper.isIgnoringBatteryOptimizations(getApplication())
+    _uiState.update { it.copy(isBatteryOptimizationIgnored = ignored) }
+    loadHardwareTelemetry()
+  }
+
+  fun openHyperOsBatterySettings() {
+    val launched = HyperOsSettingsHelper.openBatteryOptimizationSettings(getApplication())
+    if (!launched) {
+      _uiState.update {
+        it.copy(statusNotice = "باز کردن مستقیم تنظیمات باتری HyperOS ممکن نشد؛ از Settings > Apps > Sali-Localo بخش Battery Saver را روی «بدون محدودیت» بگذارید.")
+      }
+    }
+  }
+
+  fun openHyperOsAutostartSettings() {
+    val launched = HyperOsSettingsHelper.openAutostartSettings(getApplication())
+    if (!launched) {
+      _uiState.update {
+        it.copy(statusNotice = "باز کردن مستقیم Autostart ممکن نشد؛ از اپلیکیشن Security شیائومی گزینهٔ Autostart را برای Sali-Localo فعال کنید.")
       }
     }
   }
@@ -264,8 +319,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       } catch (_: Throwable) {
         "cpu"
       }
+      val kvLabel = if (llmEngine.isLoaded) llmEngine.kvCacheInfo() else "Q8_0 + Flash Attention"
       withContext(Dispatchers.Main) {
-        _uiState.value = _uiState.value.copy(inferenceBackendLabel = label)
+        _uiState.value = _uiState.value.copy(
+          inferenceBackendLabel = label,
+          kvCacheInfoLabel = kvLabel
+        )
       }
     }
   }
@@ -341,12 +400,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setPerformanceMode(mode: PerformanceMode) {
     // Never change the priority of the caller (usually the Android UI thread). The inference
     // worker applies its own conservative priority inside the worker context.
-    // The selected profile now changes the real llama.cpp worker count instead of only
-    // relabeling the UI. Generation and prompt-ingestion counts are kept separate.
+    // The selected profile now changes both generation and prompt-ingestion worker counts.
     viewModelScope.launch(Dispatchers.IO) {
       val tuning = XiaomiOptimizer.getDeviceTuningProfile(mode)
       val updatedParams = _uiState.value.generationParams
-        .copy(threads = tuning.generationThreads)
+        .copy(
+          threads = tuning.generationThreads,
+          promptThreads = tuning.promptThreads
+        )
         .sanitized()
       genParamsStore.save(updatedParams)
       withContext(Dispatchers.Main) {
@@ -354,7 +415,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           performanceMode = mode,
           generationParams = updatedParams,
           deviceTuning = tuning,
-          statusNotice = "پروفایل ${mode.title}: ${tuning.generationThreads} نخ تولید و ${tuning.promptThreads} نخ پردازش پرامپت برای اجرای بعدی اعمال شد."
+          statusNotice = "پروفایل ${mode.title}: ${updatedParams.threads} نخ تولید و ${updatedParams.promptThreads} نخ پردازش پرامپت برای اجرای بعدی اعمال شد."
         )
       }
     }
@@ -574,6 +635,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun removeImportedModel(modelId: String) {
+    if (modelId.startsWith("preset_")) return
+    viewModelScope.launch(Dispatchers.IO) {
+      val wasActive = _uiState.value.textSlotModel.uriString?.let { uri ->
+        modelRegistry.storedModels.value.find { it.id == modelId }?.filePath == uri
+      } == true
+      if (wasActive) {
+        stopGeneration(showNotice = false)
+        llmEngine.unload()
+      }
+      val removed = modelRegistry.removeImportedModel(modelId)
+      if (removed) {
+        withContext(Dispatchers.Main) {
+          _uiState.value = _uiState.value.copy(
+            textSlotModel = if (wasActive) GgufInferenceEngine.DEFAULT_TEXT_SLOT else _uiState.value.textSlotModel,
+            visionProjectorLabel = if (wasActive) null else _uiState.value.visionProjectorLabel,
+            isVisionReady = if (wasActive) false else _uiState.value.isVisionReady,
+            statusNotice = "مدل واردشده از فهرست ذخیره‌شده حذف شد."
+          )
+        }
+      }
+    }
+  }
+
   fun loadGgufFromUri(uri: Uri, fileName: String, sizeFormatted: String, targetSlot: String = "TEXT") {
     viewModelScope.launch(Dispatchers.IO) {
       if (targetSlot != "TEXT") {
@@ -610,7 +695,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         modelWeightsMb = modelWeightsMb,
         contextTokens = requestedContext,
         weightsAreMmap = true,
-        loadedModelWeightsMb = loadedModelMb
+        loadedModelWeightsMb = loadedModelMb,
+        kvCacheQuantized = _uiState.value.generationParams.kvCacheQuantized
       )
       if (!preflight.first) {
         withContext(Dispatchers.Main) {
@@ -673,10 +759,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return@launch
       }
 
-      val outcome = llmEngine.loadFromFileDescriptor(fd) { percent ->
-        // Keep progress in the dedicated progress bar; do not spam the snackbar with
-        // a new status notice every 10%.
-        _uiState.update { it.copy(modelLoadPercent = percent.toInt().coerceIn(0, 100)) }
+      val outcome = try {
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "model_load",
+          "در حال بارگذاری مدل ${parsed.modelName}…"
+        )
+        llmEngine.loadFromFileDescriptor(fd) { percent ->
+          // Keep progress in the dedicated progress bar; do not spam the snackbar with
+          // a new status notice every 10%.
+          _uiState.update { it.copy(modelLoadPercent = percent.toInt().coerceIn(0, 100)) }
+        }
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "model_load")
       }
 
       when (outcome) {
@@ -712,6 +807,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ""
           }
           val warningNote = preflight.second.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+          val kvModeText = if (updatedParams.kvCacheQuantized) "Q8_0 + Flash Attention" else "F16"
           withContext(Dispatchers.Main) {
             _uiState.value = _uiState.value.copy(
               textSlotModel = slot,
@@ -720,6 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               activeContextTokens = effectiveContext,
               generationParams = updatedParams,
               modelLoadPercent = null,
+              kvCacheInfoLabel = kvModeText,
               statusNotice = "مدل «${slot.modelName}» بارگذاری شد و آمادهٔ استنتاج است.$memNote$contextNote$warningNote"
             )
           }
@@ -885,98 +982,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
       activeGenerationJob?.cancel()
       activeGenerationJob = viewModelScope.launch(Dispatchers.IO) {
-        if (!llmEngine.isLoaded) {
-          withContext(Dispatchers.Main) {
-            tokenBatcher.reset()
-            thinkingBatcher.reset()
-            _liveStream.value = LiveStreamState()
-            _uiState.value = _uiState.value.copy(
-              isStreaming = false,
-              statusNotice = "هیچ مدل متنی واقعی بارگذاری نشده است. از بخش «مدل‌ها» یک فایل GGUF وارد کنید تا استنتاج آفلاین واقعی فعال شود."
-            )
-          }
-          return@launch
-        }
-
-        XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
-
-        // Long-conversation compaction: once the transcript outgrows a fraction of
-        // the prompt budget, fold the aged turns into a running LLM-generated
-        // summary instead of letting the history window silently drop them.
-        val promptTokenBudget = (effectiveParams.contextTokens - effectiveParams.maxTokens - 64).coerceAtLeast(32)
-        val promptCharBudget = (promptTokenBudget * 2.0f).toInt().coerceAtLeast(64)
-        val compactionPlan = ConversationCompactor.plan(
-          priorMessages = priorMessages.map { ConversationCompactor.MessageRef(it.role, it.content) },
-          currentChars = userContent.length,
-          charBudget = promptCharBudget
-        )
-        val sessionSummary = if (compactionPlan.shouldCompact) {
-          runConversationCompaction(session.id, compactionPlan.aged)
-        } else {
-          compactionSummaries[session.id]
-        }
-
-        val history = buildChatHistory(
-          priorMessages = priorMessages,
-          userContent = userContent,
-          contextTokens = effectiveParams.contextTokens,
-          maxTokens = effectiveParams.maxTokens,
-          summaryText = sessionSummary,
-          maxTurns = if (compactionPlan.shouldCompact) ConversationCompactor.DEFAULT_KEEP_LAST_TURNS else 12
-        )
-
-        val outcome = llmEngine.generate(
-          history = history,
-          params = effectiveParams,
-          onThinking = { delta -> thinkingBatcher.appendToken(delta) },
-          onAnswer = { delta -> tokenBatcher.appendToken(delta) }
-        )
-
-        when (outcome) {
-          is RealLlmEngine.GenerateOutcome.Failure -> {
-            tokenBatcher.reset()
-            thinkingBatcher.reset()
+        try {
+          if (!llmEngine.isLoaded) {
             withContext(Dispatchers.Main) {
+              tokenBatcher.reset()
+              thinkingBatcher.reset()
               _liveStream.value = LiveStreamState()
               _uiState.value = _uiState.value.copy(
                 isStreaming = false,
-                statusNotice = "استنتاج ناموفق بود: ${outcome.reason}"
+                statusNotice = "هیچ مدل متنی واقعی بارگذاری نشده است. از بخش «مدل‌ها» یک فایل GGUF وارد کنید تا استنتاج آفلاین واقعی فعال شود."
               )
             }
+            return@launch
           }
-          else -> {
-            val completed = outcome as? RealLlmEngine.GenerateOutcome.Completed
-            val cancelled = outcome as? RealLlmEngine.GenerateOutcome.Cancelled
-            val finalFullAnswer = (completed?.text ?: cancelled?.text ?: "")
-              .ifEmpty { tokenBatcher.getAccumulated() }
-            val finalThinking = (completed?.thinking ?: cancelled?.thinking ?: "")
-              .ifEmpty { thinkingBatcher.getAccumulated() }
-            val finalTps = completed?.tokensPerSecond ?: 0f
-            val wasCancelled = cancelled != null
 
-            tokenBatcher.flushNow()
-            thinkingBatcher.flushNow()
+          InferenceWakeCoordinator.acquire(
+            getApplication(),
+            "chat_gen",
+            "در حال استنتاج آفلاین (${effectiveParams.threads} نخ • KV ${if (effectiveParams.kvCacheQuantized) "Q8_0" else "F16"})…"
+          )
+          XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
 
-            val assistantMsg = ChatMessageEntity(
-              sessionId = session.id,
-              role = "assistant",
-              content = if (wasCancelled) "$finalFullAnswer\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
-              thinkingContent = finalThinking.ifBlank { null },
-              thinkingDurationMs = completed?.promptMs ?: 0L,
-              tokensPerSecond = finalTps
-            )
-            chatDao.insertMessage(assistantMsg)
+          // Long-conversation compaction: once the transcript outgrows a fraction of
+          // the prompt budget, fold the aged turns into a running LLM-generated
+          // summary instead of letting the history window silently drop them.
+          val promptTokenBudget = (effectiveParams.contextTokens - effectiveParams.maxTokens - 64).coerceAtLeast(32)
+          val promptCharBudget = (promptTokenBudget * 2.0f).toInt().coerceAtLeast(64)
+          val compactionPlan = ConversationCompactor.plan(
+            priorMessages = priorMessages.map { ConversationCompactor.MessageRef(it.role, it.content) },
+            currentChars = userContent.length,
+            charBudget = promptCharBudget
+          )
+          val sessionSummary = if (compactionPlan.shouldCompact) {
+            runConversationCompaction(session.id, compactionPlan.aged)
+          } else {
+            compactionSummaries[session.id]
+          }
 
-            if (session.title == "گفت‌وگوی آفلاین ۱" || session.title == "گفت‌وگوی جدید") {
-              val newTitle = trimmed.take(24).ifEmpty { "تحلیل محلی" }
-              chatDao.updateSession(session.copy(title = newTitle, updatedAt = System.currentTimeMillis()))
+          val history = buildChatHistory(
+            priorMessages = priorMessages,
+            userContent = userContent,
+            contextTokens = effectiveParams.contextTokens,
+            maxTokens = effectiveParams.maxTokens,
+            summaryText = sessionSummary,
+            maxTurns = if (compactionPlan.shouldCompact) ConversationCompactor.DEFAULT_KEEP_LAST_TURNS else 12
+          )
+
+          val outcome = llmEngine.generate(
+            history = history,
+            params = effectiveParams,
+            onThinking = { delta -> thinkingBatcher.appendToken(delta) },
+            onAnswer = { delta -> tokenBatcher.appendToken(delta) }
+          )
+
+          when (outcome) {
+            is RealLlmEngine.GenerateOutcome.Failure -> {
+              tokenBatcher.reset()
+              thinkingBatcher.reset()
+              withContext(Dispatchers.Main) {
+                _liveStream.value = LiveStreamState()
+                _uiState.value = _uiState.value.copy(
+                  isStreaming = false,
+                  statusNotice = "استنتاج ناموفق بود: ${outcome.reason}"
+                )
+              }
             }
+            else -> {
+              val completed = outcome as? RealLlmEngine.GenerateOutcome.Completed
+              val cancelled = outcome as? RealLlmEngine.GenerateOutcome.Cancelled
+              val finalFullAnswer = (completed?.text ?: cancelled?.text ?: "")
+                .ifEmpty { tokenBatcher.getAccumulated() }
+              val finalThinking = (completed?.thinking ?: cancelled?.thinking ?: "")
+                .ifEmpty { thinkingBatcher.getAccumulated() }
+              val finalTps = completed?.tokensPerSecond ?: 0f
+              val wasCancelled = cancelled != null
 
-            withContext(Dispatchers.Main) {
-              _uiState.value = _uiState.value.copy(isStreaming = false)
-              _liveStream.value = LiveStreamState(tokensPerSecond = finalTps)
+              tokenBatcher.flushNow()
+              thinkingBatcher.flushNow()
+
+              val assistantMsg = ChatMessageEntity(
+                sessionId = session.id,
+                role = "assistant",
+                content = if (wasCancelled) "$finalFullAnswer\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
+                thinkingContent = finalThinking.ifBlank { null },
+                thinkingDurationMs = completed?.promptMs ?: 0L,
+                tokensPerSecond = finalTps
+              )
+              chatDao.insertMessage(assistantMsg)
+
+              if (session.title == "گفت‌وگوی آفلاین ۱" || session.title == "گفت‌وگوی جدید") {
+                val newTitle = trimmed.take(24).ifEmpty { "تحلیل محلی" }
+                chatDao.updateSession(session.copy(title = newTitle, updatedAt = System.currentTimeMillis()))
+              }
+
+              val actualKv = llmEngine.kvCacheInfo()
+              withContext(Dispatchers.Main) {
+                _uiState.value = _uiState.value.copy(
+                  isStreaming = false,
+                  kvCacheInfoLabel = actualKv
+                )
+                _liveStream.value = LiveStreamState(tokensPerSecond = finalTps)
+              }
             }
           }
+        } finally {
+          InferenceWakeCoordinator.release(getApplication(), "chat_gen")
         }
       }
     }
@@ -1139,93 +1249,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     activeGenerationJob?.cancel()
     activeGenerationJob = viewModelScope.launch(Dispatchers.IO) {
-      chatDao.insertMessage(userMsg)
+      try {
+        chatDao.insertMessage(userMsg)
 
-      // Read the image bytes straight from the content URI (capped at 12 MB).
-      val imageBytes = try {
-        val capped = 12L * 1024L * 1024L
-        getApplication<Application>().contentResolver.openInputStream(Uri.parse(image.uri))?.use { stream ->
-          val buffer = ByteArrayOutputStream()
-          val chunk = ByteArray(64 * 1024)
-          var readTotal = 0L
-          while (readTotal < capped) {
-            val n = stream.read(chunk, 0, minOf(chunk.size, (capped - readTotal).toInt()))
-            if (n <= 0) break
-            buffer.write(chunk, 0, n)
-            readTotal += n
+        // Read the image bytes straight from the content URI (capped at 12 MB).
+        val imageBytes = try {
+          val capped = 12L * 1024L * 1024L
+          getApplication<Application>().contentResolver.openInputStream(Uri.parse(image.uri))?.use { stream ->
+            val buffer = ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            var readTotal = 0L
+            while (readTotal < capped) {
+              val n = stream.read(chunk, 0, minOf(chunk.size, (capped - readTotal).toInt()))
+              if (n <= 0) break
+              buffer.write(chunk, 0, n)
+              readTotal += n
+            }
+            buffer.toByteArray()
           }
-          buffer.toByteArray()
+        } catch (_: Exception) {
+          null
         }
-      } catch (_: Exception) {
-        null
-      }
-      if (imageBytes == null || imageBytes.isEmpty()) {
-        withContext(Dispatchers.Main) {
-          tokenBatcher.reset()
-          thinkingBatcher.reset()
-          _liveStream.value = LiveStreamState()
-          _uiState.value = _uiState.value.copy(
-            isStreaming = false,
-            statusNotice = "خواندن فایل تصویر ممکن نشد."
-          )
-        }
-        return@launch
-      }
-
-      XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
-
-      val params = _uiState.value.generationParams
-        .copy(contextTokens = _uiState.value.activeContextTokens)
-        .sanitized()
-
-      val outcome = llmEngine.generateVision(
-        question = question,
-        imageBytes = imageBytes,
-        params = params,
-        onThinking = { delta -> thinkingBatcher.appendToken(delta) },
-        onAnswer = { delta -> tokenBatcher.appendToken(delta) }
-      )
-
-      when (outcome) {
-        is RealLlmEngine.GenerateOutcome.Failure -> {
-          tokenBatcher.reset()
-          thinkingBatcher.reset()
+        if (imageBytes == null || imageBytes.isEmpty()) {
           withContext(Dispatchers.Main) {
+            tokenBatcher.reset()
+            thinkingBatcher.reset()
             _liveStream.value = LiveStreamState()
             _uiState.value = _uiState.value.copy(
               isStreaming = false,
-              statusNotice = "استنتاج بینایی ناموفق بود: " + outcome.reason
+              statusNotice = "خواندن فایل تصویر ممکن نشد."
             )
           }
+          return@launch
         }
-        else -> {
-          val completed = outcome as? RealLlmEngine.GenerateOutcome.Completed
-          val cancelled = outcome as? RealLlmEngine.GenerateOutcome.Cancelled
-          val finalFullAnswer = (completed?.text ?: cancelled?.text ?: "")
-            .ifEmpty { tokenBatcher.getAccumulated() }
-          val finalThinking = (completed?.thinking ?: cancelled?.thinking ?: "")
-            .ifEmpty { thinkingBatcher.getAccumulated() }
-          val finalTps = completed?.tokensPerSecond ?: 0f
-          val wasCancelled = cancelled != null
 
-          tokenBatcher.flushNow()
-          thinkingBatcher.flushNow()
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "vision_gen",
+          "در حال تحلیل بینایی آفلاین…"
+        )
+        XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
 
-          val assistantMsg = ChatMessageEntity(
-            sessionId = sessionId,
-            role = "assistant",
-            content = if (wasCancelled) finalFullAnswer + "\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
-            thinkingContent = finalThinking.ifBlank { null },
-            thinkingDurationMs = completed?.promptMs ?: 0L,
-            tokensPerSecond = finalTps
-          )
-          chatDao.insertMessage(assistantMsg)
+        val params = _uiState.value.generationParams
+          .copy(contextTokens = _uiState.value.activeContextTokens)
+          .sanitized()
 
-          withContext(Dispatchers.Main) {
-            _uiState.value = _uiState.value.copy(isStreaming = false)
-            _liveStream.value = LiveStreamState(tokensPerSecond = finalTps)
+        val outcome = llmEngine.generateVision(
+          question = question,
+          imageBytes = imageBytes,
+          params = params,
+          onThinking = { delta -> thinkingBatcher.appendToken(delta) },
+          onAnswer = { delta -> tokenBatcher.appendToken(delta) }
+        )
+
+        when (outcome) {
+          is RealLlmEngine.GenerateOutcome.Failure -> {
+            tokenBatcher.reset()
+            thinkingBatcher.reset()
+            withContext(Dispatchers.Main) {
+              _liveStream.value = LiveStreamState()
+              _uiState.value = _uiState.value.copy(
+                isStreaming = false,
+                statusNotice = "استنتاج بینایی ناموفق بود: " + outcome.reason
+              )
+            }
+          }
+          else -> {
+            val completed = outcome as? RealLlmEngine.GenerateOutcome.Completed
+            val cancelled = outcome as? RealLlmEngine.GenerateOutcome.Cancelled
+            val finalFullAnswer = (completed?.text ?: cancelled?.text ?: "")
+              .ifEmpty { tokenBatcher.getAccumulated() }
+            val finalThinking = (completed?.thinking ?: cancelled?.thinking ?: "")
+              .ifEmpty { thinkingBatcher.getAccumulated() }
+            val finalTps = completed?.tokensPerSecond ?: 0f
+            val wasCancelled = cancelled != null
+
+            tokenBatcher.flushNow()
+            thinkingBatcher.flushNow()
+
+            val assistantMsg = ChatMessageEntity(
+              sessionId = sessionId,
+              role = "assistant",
+              content = if (wasCancelled) finalFullAnswer + "\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
+              thinkingContent = finalThinking.ifBlank { null },
+              thinkingDurationMs = completed?.promptMs ?: 0L,
+              tokensPerSecond = finalTps
+            )
+            chatDao.insertMessage(assistantMsg)
+
+            withContext(Dispatchers.Main) {
+              _uiState.value = _uiState.value.copy(isStreaming = false)
+              _liveStream.value = LiveStreamState(tokensPerSecond = finalTps)
+            }
           }
         }
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "vision_gen")
       }
     }
   }
@@ -1311,6 +1430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     activeGenerationJob?.cancel()
     activeGenerationJob = null
     cancelActiveImageGeneration()
+    InferenceWakeCoordinator.releaseAll(getApplication())
     tokenBatcher.reset()
     thinkingBatcher.reset()
     _liveStream.value = LiveStreamState()
@@ -1404,7 +1524,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(statusNotice = "در حال بارگذاری مدل Whisper…")
       }
 
-      when (val outcome = asrEngine.loadFromFileDescriptor(pfd.detachFd(), labelHint = fileName)) {
+      val outcome = try {
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "whisper_load",
+          "در حال بارگذاری مدل صوتی Whisper…"
+        )
+        asrEngine.loadFromFileDescriptor(pfd.detachFd(), labelHint = fileName)
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "whisper_load")
+      }
+
+      when (outcome) {
         is RealAsrEngine.LoadOutcome.Success -> {
           val memMb = if (outcome.memoryDeltaKb >= 0) outcome.memoryDeltaKb / 1024 else -1
           val memNote = if (memMb >= 0) " (${memMb} MB حافظهٔ اندازه‌گیری‌شده)" else ""
@@ -1421,6 +1552,218 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               asrModelLabel = null,
               statusNotice = "بارگذاری مدل صوتی ناموفق بود: ${outcome.reason}"
             )
+          }
+        }
+      }
+    }
+  }
+
+  // --- On-device 2..6 thread auto-tuning benchmark -------------------------
+
+  fun stopBenchmark() {
+    benchmarkJob?.cancel()
+    benchmarkJob = null
+    InferenceWakeCoordinator.release(getApplication(), "benchmark")
+    _uiState.update {
+      it.copy(
+        benchmarkState = it.benchmarkState.copy(
+          isRunning = false,
+          currentStepLabel = null
+        )
+      )
+    }
+  }
+
+  fun runOnDeviceBenchmark() {
+    if (_uiState.value.isStreaming || _uiState.value.isGeneratingImage || _uiState.value.benchmarkState.isRunning) {
+      _uiState.update {
+        it.copy(statusNotice = "ابتدا استنتاج یا بنچمارک فعال را متوقف کنید.")
+      }
+      return
+    }
+    if (!llmEngine.isLoaded) {
+      _uiState.update {
+        it.copy(statusNotice = "ابتدا یک مدل GGUF متنی بارگذاری کنید تا بنچمارک واقعی روی آن اجرا شود.")
+      }
+      return
+    }
+    val guard = _uiState.value.resourceSnapshot
+    if (guard == null || !guard.isAiExecutionAllowed) {
+      _uiState.update {
+        it.copy(statusNotice = "بنچمارک به‌دلیل محدودیت حافظه یا حرارت فعلی اجرا نشد: ${guard?.activeConstraintReason ?: "پایش منابع"}")
+      }
+      return
+    }
+
+    benchmarkJob?.cancel()
+    benchmarkJob = viewModelScope.launch(Dispatchers.IO) {
+      val startTemp = XiaomiOptimizer.getTelemetry(getApplication()).batteryTempCelsius
+      val params = _uiState.value.generationParams
+      val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+      val threadCandidates = listOf(2, 3, 4, 6)
+        .filter { it <= cpuCores }
+        .distinct()
+        .ifEmpty { listOf(cpuCores) }
+
+      val samples = mutableListOf<ThreadBenchmarkSample>()
+      var failureNote: String? = null
+
+      withContext(Dispatchers.Main) {
+        _uiState.update {
+          it.copy(
+            benchmarkState = BenchmarkUiState(
+              isRunning = true,
+              currentStepLabel = "آماده‌سازی بنچمارک واقعی…",
+              samples = emptyList(),
+              selection = null,
+              batteryTempStartCelsius = startTemp,
+              batteryTempEndCelsius = null,
+              errorMessage = null
+            )
+          )
+        }
+      }
+
+      try {
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "benchmark",
+          "در حال بنچمارک واقعی ۲ تا ۶ نخ روی دستگاه…"
+        )
+        XiaomiOptimizer.applyThreadPriority(PerformanceMode.HYPER_TURBO)
+
+        for (t in threadCandidates) {
+          if (!isActive) break
+          if (_uiState.value.resourceSnapshot?.isAiExecutionAllowed == false) {
+            failureNote = "گارد حرارتی یا حافظه بنچمارک را پیش از تکمیل متوقف کرد."
+            break
+          }
+
+          withContext(Dispatchers.Main) {
+            _uiState.update {
+              it.copy(
+                benchmarkState = it.benchmarkState.copy(
+                  currentStepLabel = "در حال تست $t نخ روی مدل فعال…"
+                )
+              )
+            }
+          }
+
+          val outcome = llmEngine.runBenchmark(
+            promptTokens = 96,
+            genTokens = 32,
+            threads = t,
+            promptThreads = t,
+            kvCacheQuantized = params.kvCacheQuantized,
+            bigCorePinning = params.bigCorePinning
+          )
+
+          when (outcome) {
+            is RealLlmEngine.BenchmarkOutcome.Success -> {
+              val res = outcome.result
+              val tempNow = XiaomiOptimizer.getTelemetry(getApplication()).batteryTempCelsius
+              samples.add(
+                ThreadBenchmarkSample(
+                  threads = t,
+                  promptMs = res.promptMs.toLong(),
+                  genMs = res.genMs.toLong(),
+                  promptTokensPerSec = res.promptTokensPerSec,
+                  genTokensPerSec = res.genTokensPerSec,
+                  kvQ8Active = res.kvQuantizedActive,
+                  batteryTempCelsius = tempNow
+                )
+              )
+              withContext(Dispatchers.Main) {
+                _uiState.update {
+                  it.copy(
+                    benchmarkState = it.benchmarkState.copy(samples = samples.toList())
+                  )
+                }
+              }
+            }
+            is RealLlmEngine.BenchmarkOutcome.Failure -> {
+              failureNote = outcome.reason
+              break
+            }
+          }
+        }
+
+        val endTemp = XiaomiOptimizer.getTelemetry(getApplication()).batteryTempCelsius
+        val selection = XiaomiOptimizer.selectOptimalBenchmarkConfig(samples)
+        if (selection != null) {
+          val updatedParams = _uiState.value.generationParams
+            .copy(
+              threads = selection.optimalGenThreads,
+              promptThreads = selection.optimalPromptThreads
+            )
+            .sanitized()
+          genParamsStore.save(updatedParams)
+
+          _uiState.value.textSlotModel.uriString?.let { uriStr ->
+            modelRegistry.updateBenchmarkSpeed(uriStr, selection.peakGenTokPerSec)
+          }
+
+          val tuning = XiaomiOptimizer.getDeviceTuningProfile(selection.recommendedMode)
+          val kvModeText = if (samples.lastOrNull()?.kvQ8Active == true) {
+            "Q8_0 + Flash Attention"
+          } else {
+            _uiState.value.kvCacheInfoLabel
+          }
+          withContext(Dispatchers.Main) {
+            _uiState.update {
+              it.copy(
+                performanceMode = selection.recommendedMode,
+                generationParams = updatedParams,
+                deviceTuning = tuning,
+                kvCacheInfoLabel = kvModeText,
+                benchmarkState = it.benchmarkState.copy(
+                  isRunning = false,
+                  currentStepLabel = null,
+                  samples = samples.toList(),
+                  selection = selection,
+                  batteryTempEndCelsius = endTemp,
+                  errorMessage = failureNote
+                ),
+                statusNotice = String.format(
+                  java.util.Locale.US,
+                  "بهترین حالت اعمال شد: %d نخ تولید (%.1f tok/s) و %d نخ پرامپت (%.1f tok/s)",
+                  selection.optimalGenThreads,
+                  selection.peakGenTokPerSec,
+                  selection.optimalPromptThreads,
+                  selection.peakPromptTokPerSec
+                )
+              )
+            }
+          }
+        } else {
+          withContext(Dispatchers.Main) {
+            _uiState.update {
+              it.copy(
+                benchmarkState = it.benchmarkState.copy(
+                  isRunning = false,
+                  currentStepLabel = null,
+                  batteryTempEndCelsius = endTemp,
+                  errorMessage = failureNote ?: "داده‌ای از بنچمارک به دست نیامد."
+                ),
+                statusNotice = failureNote ?: "اجرای بنچمارک ناموفق بود."
+              )
+            }
+          }
+        }
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "benchmark")
+        withContext(Dispatchers.Main) {
+          _uiState.update {
+            if (it.benchmarkState.isRunning) {
+              it.copy(
+                benchmarkState = it.benchmarkState.copy(
+                  isRunning = false,
+                  currentStepLabel = null
+                )
+              )
+            } else {
+              it
+            }
           }
         }
       }
@@ -1551,14 +1894,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return@launch
       }
 
-      applyTranscribeOutcome(
+      val outcome = try {
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "asr_transcribe",
+          "در حال رونویسی آفلاین صوت با Whisper…"
+        )
         asrEngine.transcribe(
           samples = decoded.samples,
           nThreads = _uiState.value.generationParams.threads,
           language = null,
           translate = false
         )
-      )
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "asr_transcribe")
+      }
+      applyTranscribeOutcome(outcome)
     }
   }
 
@@ -1617,14 +1968,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     viewModelScope.launch(Dispatchers.IO) {
       _uiState.update { it.copy(isTranscribing = true, lastTranscription = null) }
-      applyTranscribeOutcome(
+      val outcome = try {
+        InferenceWakeCoordinator.acquire(
+          getApplication(),
+          "asr_mic_transcribe",
+          "در حال رونویسی ضبط میکروفون با Whisper…"
+        )
         asrEngine.transcribe(
           samples = samples,
           nThreads = _uiState.value.generationParams.threads,
           language = null,
           translate = false
         )
-      )
+      } finally {
+        InferenceWakeCoordinator.release(getApplication(), "asr_mic_transcribe")
+      }
+      applyTranscribeOutcome(outcome)
     }
   }
 

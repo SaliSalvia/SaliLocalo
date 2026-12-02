@@ -52,7 +52,27 @@ data class DeviceTuningProfile(
   val promptThreads: Int,
   val contextTokens: Int,
   val recommendedModel: String,
-  val notes: List<String>
+  val notes: List<String>,
+  val kvCacheModeLabel: String = "Q8_0 + Flash Attention",
+  val bigCorePinningRecommended: Boolean = true
+)
+
+data class ThreadBenchmarkSample(
+  val threads: Int,
+  val promptMs: Long,
+  val genMs: Long,
+  val promptTokensPerSec: Float,
+  val genTokensPerSec: Float,
+  val kvQ8Active: Boolean,
+  val batteryTempCelsius: Float?
+)
+
+data class BenchmarkAutoSelection(
+  val optimalGenThreads: Int,
+  val optimalPromptThreads: Int,
+  val recommendedMode: PerformanceMode,
+  val peakGenTokPerSec: Float,
+  val peakPromptTokPerSec: Float
 )
 
 object XiaomiOptimizer {
@@ -65,10 +85,12 @@ object XiaomiOptimizer {
 
   fun getChipsetRecommendation(): String {
     val detectedSoc = detectSocName()
-    return if (isXiaomiFamily()) {
-      "دستگاه Xiaomi/Redmi شناسایی شد؛ SoC گزارش‌شده توسط Android: $detectedSoc. کنترل کلاک و pinning در اختیار HyperOS است."
+    return if (isHelioG100Family()) {
+      "تراشهٔ Helio G100-Ultra / G99 ($detectedSoc) شناسایی شد: مسیر ARMv8.2 DotProd+FP16، کش KV کوانتایزشده Q8_0 و قفل هسته‌های بزرگ 2×A76 آماده است."
+    } else if (isXiaomiFamily()) {
+      "دستگاه Xiaomi/Redmi شناسایی شد؛ SoC گزارش‌شده توسط Android: $detectedSoc. کش KV Q8_0 و بنچمارک خودکار نخ‌ها فعال است."
     } else {
-      "SoC گزارش‌شده توسط Android: $detectedSoc. پروفایل محافظه‌کارانهٔ عمومی فعال است."
+      "SoC گزارش‌شده توسط Android: $detectedSoc. پروفایل محافظه‌کارانهٔ ARM64 فعال است."
     }
   }
 
@@ -144,15 +166,12 @@ object XiaomiOptimizer {
 
   /**
    * Generation threads for this profile. More threads than physical big cores often make
-   * generation slower and hotter because llama.cpp is memory-bandwidth bound. The Redmi
-   * Note 14 Pro 4G (Helio G100-Ultra / 2×A76 + 6×A55) therefore uses 4 threads for Turbo.
-   *
-   * This only sets llama.cpp's worker count; Android/HyperOS still own frequency and affinity.
+   * generation slower and hotter because llama.cpp is memory-bandwidth bound. On the Redmi
+   * Note 14 Pro 4G (Helio G100-Ultra / 2×A76 + 6×A55), 2–4 workers avoid A55 stragglers.
    */
   fun getOptimalThreadCount(mode: PerformanceMode): Int {
     val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     val topology = CpuTopologyDetector.detect(cores)
-    // Unknown topology must not turn into "use every core": that is the slow, hot case.
     val bigCores = if (topology.isKnown) {
       topology.performanceCores
     } else {
@@ -161,16 +180,12 @@ object XiaomiOptimizer {
     val ceiling = (bigCores * 2).coerceIn(2, 6).coerceAtMost(cores)
     val threads = when (mode) {
       PerformanceMode.HYPER_TURBO -> ceiling
-      PerformanceMode.BALANCED -> (ceiling * 3) / 4
-      PerformanceMode.ECO_BATTERY -> ceiling / 2
+      PerformanceMode.BALANCED -> maxOf(bigCores, (ceiling * 3) / 4)
+      PerformanceMode.ECO_BATTERY -> minOf(bigCores, ceiling / 2).coerceAtLeast(1)
     }
     return threads.coerceIn(1, cores)
   }
 
-  /**
-   * Detects the Redmi Note 14 Pro 4G (and its rebadged Helio G99 siblings) from public
-   * build fields. No benchmark number is invented here; the UI only shows tuning choices.
-   */
   fun getDeviceTuningProfile(mode: PerformanceMode): DeviceTuningProfile {
     val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     val generationThreads = getOptimalThreadCount(mode)
@@ -184,16 +199,19 @@ object XiaomiOptimizer {
     return if (isG100Family) {
       DeviceTuningProfile(
         isTargetDevice = true,
-        deviceLabel = "$modelName • Helio G100-Ultra",
+        deviceLabel = "$modelName • Helio G100-Ultra (2×A76 + 6×A55)",
         generationThreads = generationThreads,
         promptThreads = promptThreads,
         contextTokens = 2048,
-        recommendedModel = "۳B–۴B Q4_K_M برای پاسخ روان؛ ۸B Q3_K_L با mmap اجرا می‌شود اما محسوساً کندتر است.",
+        recommendedModel = "بهترین مدل روزمره: Qwen2.5-3B یا Llama-3.2-3B با Q4_K_M (بسیار روان)؛ با کش KV کوانتایز Q8_0 مدل‌های 7B/8B نیز با رم کمتر اجرا می‌شوند.",
         notes = listOf(
+          "Flash Attention + Q8_0 KV Cache مصرف رم KV را نزدیک به نصف کاهش می‌دهد.",
+          "مسیر ARMv8.2 DotProd+FP16 (بدون Vulkan/KleidiAI) گرما و پهنای‌باند LPDDR4X را بهینه نگه می‌دارد.",
           "HyperOS: Autostart را روشن و صرفه‌جویی باتری Sali-Localo را روی «بدون محدودیت» بگذارید.",
-          "برای مدل ۸B، context را ۲۰۴۸ و حداکثر طول پاسخ را کوتاه نگه دارید.",
-          "دمای باتری بالای ۴۲°C معمولاً یعنی throttling؛ بین پاسخ‌ها چند لحظه استراحت دهید."
-        )
+          "دمای باتری بالای ۴۲°C یعنی شروع throttling؛ بنچمارک ۲ تا ۶ نخ بهترین تعادل گرما و سرعت را انتخاب می‌کند."
+        ),
+        kvCacheModeLabel = "Q8_0 + Flash Attention",
+        bigCorePinningRecommended = true
       )
     } else {
       DeviceTuningProfile(
@@ -202,10 +220,47 @@ object XiaomiOptimizer {
         generationThreads = generationThreads,
         promptThreads = promptThreads,
         contextTokens = 2048,
-        recommendedModel = "با آزمون روی دستگاه انتخاب کنید؛ ۳B–۴B Q4 نقطهٔ شروع محافظه‌کارانه است.",
-        notes = listOf("تعداد نخ تولید بر اساس هسته‌های فیزیکی شناسایی‌شده محدود شده است.")
+        recommendedModel = "با بنچمارک ۲ تا ۶ نخ روی دستگاه انتخاب کنید؛ ۳B–۴B Q4_K_M نقطهٔ شروع بسیار روان است.",
+        notes = listOf(
+          "تعداد نخ تولید و پردازش پرامپت جداگانه تنظیم می‌شوند تا پهنای‌باند رم اشباع نشود.",
+          "کش KV Q8_0 به‌همراه سرویس پس‌زمینه HyperOS برای پاسخ‌های طولانی فعال است."
+        ),
+        kvCacheModeLabel = "Q8_0 + Flash Attention",
+        bigCorePinningRecommended = true
       )
     }
+  }
+
+  /**
+   * Selects the best thread configuration from real on-device sweep measurements.
+   * Decode is memory-bandwidth bound, so if a lower thread count reaches >= 95% of
+   * peak decode tok/s it wins for noticeably cooler sustained thermals.
+   */
+  fun selectOptimalBenchmarkConfig(samples: List<ThreadBenchmarkSample>): BenchmarkAutoSelection? {
+    val valid = samples.filter { it.genTokensPerSec > 0f }
+    if (valid.isEmpty()) return null
+
+    val peakGen = valid.maxOf { it.genTokensPerSec }
+    val genThreshold = peakGen * 0.95f
+    val bestGenSample = valid
+      .filter { it.genTokensPerSec >= genThreshold }
+      .minWithOrNull(compareBy<ThreadBenchmarkSample> { it.threads }.thenByDescending { it.genTokensPerSec })
+      ?: valid.maxBy { it.genTokensPerSec }
+
+    val bestPromptSample = valid.maxByOrNull { it.promptTokensPerSec } ?: bestGenSample
+    val recommendedMode = when {
+      bestGenSample.threads <= 2 -> PerformanceMode.ECO_BATTERY
+      bestGenSample.threads <= 3 -> PerformanceMode.BALANCED
+      else -> PerformanceMode.HYPER_TURBO
+    }
+
+    return BenchmarkAutoSelection(
+      optimalGenThreads = bestGenSample.threads,
+      optimalPromptThreads = maxOf(bestGenSample.threads, bestPromptSample.threads),
+      recommendedMode = recommendedMode,
+      peakGenTokPerSec = bestGenSample.genTokensPerSec,
+      peakPromptTokPerSec = bestPromptSample.promptTokensPerSec
+    )
   }
 
   private fun isHelioG100Family(): Boolean {
@@ -213,9 +268,16 @@ object XiaomiOptimizer {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         append(Build.SOC_MODEL).append(' ').append(Build.SOC_MANUFACTURER).append(' ')
       }
-      append(Build.HARDWARE).append(' ').append(Build.BOARD).append(' ').append(Build.DEVICE)
+      append(Build.HARDWARE).append(' ')
+      append(Build.BOARD).append(' ')
+      append(Build.DEVICE).append(' ')
+      append(Build.MODEL)
     }.lowercase(Locale.ROOT)
-    return hardware.contains("g100") || hardware.contains("g99") || hardware.contains("mt6789")
+    return hardware.contains("g100") ||
+      hardware.contains("g99") ||
+      hardware.contains("mt6789") ||
+      hardware.contains("obsidian") ||
+      hardware.contains("24116")
   }
 
   /** Must only be called from a worker thread; never raise the Android UI thread priority. */

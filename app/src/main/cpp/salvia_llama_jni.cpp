@@ -9,6 +9,11 @@
 //    code points; we buffer until a full character is available).
 //  * Cancellation is a lock-free flag checked between decode steps and by the
 //    context's abort callback, so a long llama_decode() can be interrupted.
+//  * Xiaomi / Helio G100-Ultra (2x Cortex-A76 + 6x Cortex-A55) tuning:
+//    - Flash Attention + Q8_0 KV cache (with automatic F16 fallback) halves
+//      LPDDR4X bandwidth traffic and KV RAM footprint.
+//    - sysfs big-core detection + sched_setaffinity pinning prevents thread
+//      migration jitter when running 1..N_big worker threads.
 
 #include <jni.h>
 
@@ -19,11 +24,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <mutex>
+#include <sched.h>
 #include <string>
 #include <thread>
-#include <vector>
+#include <type_traits>
 #include <unistd.h>
+#include <vector>
 
 #include "llama.h"
 #include "ggml-backend.h"
@@ -32,11 +40,12 @@
 
 #define LOG_TAG "SalviaLlama"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace {
 
-std::mutex              g_model_mutex;   // load/unload
+std::mutex              g_model_mutex;    // load/unload
 std::mutex              g_generate_mutex; // serialize generation runs
 llama_model *           g_model = nullptr;
 llama_context *         g_ctx = nullptr;
@@ -44,6 +53,10 @@ llama_context *         g_ctx = nullptr;
 // the model exists. Closing it immediately after load could break lazy reads.
 FILE *                  g_model_file = nullptr;
 uint32_t                g_ctx_size = 0;
+bool                    g_ctx_req_kv_q8 = true;
+bool                    g_ctx_actual_kv_q8 = false;
+bool                    g_ctx_pinned = false;
+int                     g_ctx_threads = 0;
 std::atomic<bool>       g_cancel{false};
 std::atomic<bool>       g_backend_ready{false};
 int                     g_last_status = 0; // 0 = completed, 1 = cancelled
@@ -62,9 +75,159 @@ mtmd_context *          g_mtmd = nullptr;
 
 struct Callbacks {
   JNIEnv *    env = nullptr;
-  jobject     obj = nullptr;       // global ref for the duration of one call
-  jmethodID   on_token = nullptr;  // void onToken(String)
+  jobject     obj = nullptr;        // global ref for the duration of one call
+  jmethodID   on_token = nullptr;   // void onToken(String)
   jmethodID   on_progress = nullptr; // void onLoadProgress(float)
+};
+
+// ---------------------------------------------------------------------------
+// Compile-time SFINAE traits for llama_context_params across minor revisions
+// ---------------------------------------------------------------------------
+
+template <typename T, typename = void>
+struct has_flash_attn_type : std::false_type {};
+template <typename T>
+struct has_flash_attn_type<T, std::void_t<decltype(std::declval<T>().flash_attn_type)>>
+    : std::true_type {};
+
+template <typename T, typename = void>
+struct has_flash_attn_bool : std::false_type {};
+template <typename T>
+struct has_flash_attn_bool<T, std::void_t<decltype(std::declval<T>().flash_attn)>>
+    : std::true_type {};
+
+template <typename T, typename = void>
+struct has_type_kv : std::false_type {};
+template <typename T>
+struct has_type_kv<T, std::void_t<decltype(std::declval<T>().type_k),
+                                  decltype(std::declval<T>().type_v)>>
+    : std::true_type {};
+
+template <typename T>
+bool configure_flash_and_kv(T & cparams, bool enable_kv_q8) {
+  bool fa_enabled = false;
+  if constexpr (has_flash_attn_type<T>::value) {
+    cparams.flash_attn_type = enable_kv_q8
+        ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+        : LLAMA_FLASH_ATTN_TYPE_AUTO;
+    fa_enabled = enable_kv_q8;
+  } else if constexpr (has_flash_attn_bool<T>::value) {
+    cparams.flash_attn = enable_kv_q8;
+    fa_enabled = enable_kv_q8;
+  }
+
+  if constexpr (has_type_kv<T>::value) {
+    if (enable_kv_q8 && fa_enabled) {
+      cparams.type_k = GGML_TYPE_Q8_0;
+      cparams.type_v = GGML_TYPE_Q8_0;
+      return true;
+    } else {
+      cparams.type_k = GGML_TYPE_F16;
+      cparams.type_v = GGML_TYPE_F16;
+    }
+  }
+  return false;
+}
+
+template <typename T>
+void reset_flash_and_kv_f16(T & cparams) {
+  if constexpr (has_flash_attn_type<T>::value) {
+    cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+  } else if constexpr (has_flash_attn_bool<T>::value) {
+    cparams.flash_attn = false;
+  }
+  if constexpr (has_type_kv<T>::value) {
+    cparams.type_k = GGML_TYPE_F16;
+    cparams.type_v = GGML_TYPE_F16;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Big.LITTLE CPU topology & sched_setaffinity helper
+// ---------------------------------------------------------------------------
+
+struct BigCoreTopology {
+  bool      known = false;
+  int       big_count = 0;
+  cpu_set_t big_mask{};
+};
+
+BigCoreTopology detect_big_core_topology() {
+  static BigCoreTopology cached = []() {
+    BigCoreTopology topo;
+    CPU_ZERO(&topo.big_mask);
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const int n_cores = hw > 0 ? std::min<int>(static_cast<int>(hw), CPU_SETSIZE) : 0;
+    if (n_cores < 2) {
+      return topo;
+    }
+
+    std::vector<long> freqs(static_cast<size_t>(n_cores), -1);
+    long max_freq = -1;
+    long min_freq = -1;
+    for (int i = 0; i < n_cores; i++) {
+      char path[96];
+      snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+      std::ifstream ifs(path);
+      long val = -1;
+      if (ifs >> val && val > 0) {
+        freqs[static_cast<size_t>(i)] = val;
+        if (max_freq < 0 || val > max_freq) max_freq = val;
+        if (min_freq < 0 || val < min_freq) min_freq = val;
+      } else {
+        return topo;
+      }
+    }
+
+    if (max_freq <= 0 || min_freq == max_freq) {
+      return topo;
+    }
+
+    const long threshold = static_cast<long>(static_cast<double>(max_freq) * 0.90);
+    int big_cnt = 0;
+    for (int i = 0; i < n_cores; i++) {
+      if (freqs[static_cast<size_t>(i)] >= threshold) {
+        CPU_SET(i, &topo.big_mask);
+        big_cnt++;
+      }
+    }
+    if (big_cnt > 0 && big_cnt < n_cores) {
+      topo.known = true;
+      topo.big_count = big_cnt;
+      LOGI("detected heterogeneous CPU: %d big cores / %d total", big_cnt, n_cores);
+    }
+    return topo;
+  }();
+  return cached;
+}
+
+class AffinityScope {
+public:
+  AffinityScope(bool enable_pin, int gen_threads) {
+    if (!enable_pin) return;
+    const BigCoreTopology topo = detect_big_core_topology();
+    if (!topo.known || gen_threads > topo.big_count) {
+      return;
+    }
+    if (sched_getaffinity(0, sizeof(cpu_set_t), &saved_mask_) == 0) {
+      cpu_set_t mask = topo.big_mask;
+      if (sched_setaffinity(0, sizeof(cpu_set_t), &mask) == 0) {
+        active_ = true;
+      }
+    }
+  }
+
+  ~AffinityScope() {
+    if (active_) {
+      sched_setaffinity(0, sizeof(cpu_set_t), &saved_mask_);
+    }
+  }
+
+  bool is_pinned() const { return active_; }
+
+private:
+  cpu_set_t saved_mask_{};
+  bool      active_ = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -77,13 +240,11 @@ size_t utf8_complete_prefix(const std::string & s) {
   if (n == 0) {
     return 0;
   }
-  // Walk back over at most 3 continuation bytes to find a sequence start.
   size_t back = 0;
   while (back < 3 && back < n && (static_cast<unsigned char>(s[n - 1 - back]) & 0xC0) == 0x80) {
     back++;
   }
   if (back == 0) {
-    // Last byte is ASCII (or invalid lead) — everything is complete.
     return n;
   }
   const unsigned char lead = static_cast<unsigned char>(s[n - 1 - back]);
@@ -95,14 +256,12 @@ size_t utf8_complete_prefix(const std::string & s) {
   } else if ((lead & 0xF8) == 0xF0) {
     expected = 4;
   } else {
-    // Malformed lead byte — emit what we have rather than stalling.
     return n;
   }
   const int have = static_cast<int>(back) + 1;
   return have < expected ? n - have : n;
 }
 
-// Create a proper jstring from UTF-8 bytes (NewStringUTF mangles non-ASCII).
 jstring to_jstring_utf8(JNIEnv * env, const std::string & s) {
   jbyteArray bytes = env->NewByteArray(static_cast<jsize>(s.size()));
   if (bytes == nullptr) {
@@ -142,7 +301,7 @@ std::string jstring_to_std(JNIEnv * env, jstring js) {
 }
 
 // ---------------------------------------------------------------------------
-// llama.cpp callbacks
+// llama.cpp callbacks & context lifecycle
 // ---------------------------------------------------------------------------
 
 bool abort_callback_fn(void * /*user_data*/) {
@@ -157,7 +316,69 @@ bool progress_callback_fn(float progress, void * user_data) {
       cb->env->ExceptionClear();
     }
   }
-  // Returning false aborts the load; the Java cancel flag is not used here.
+  return true;
+}
+
+bool ensure_context(uint32_t want_ctx,
+                    uint32_t want_batch,
+                    uint32_t want_ubatch,
+                    int gen_threads,
+                    int batch_threads,
+                    bool kv_q8,
+                    bool pin_big_cores) {
+  const BigCoreTopology topo = detect_big_core_topology();
+  const bool want_pin = pin_big_cores && topo.known && gen_threads <= topo.big_count;
+
+  const bool need_recreate = (g_ctx == nullptr) ||
+                             (g_ctx_size != want_ctx) ||
+                             (g_ctx_req_kv_q8 != kv_q8) ||
+                             (g_ctx_pinned != want_pin) ||
+                             (want_pin && g_ctx_threads != gen_threads);
+
+  if (!need_recreate) {
+    llama_set_n_threads(g_ctx, gen_threads, batch_threads);
+    g_ctx_threads = gen_threads;
+    return true;
+  }
+
+  if (g_ctx != nullptr) {
+    llama_free(g_ctx);
+    g_ctx = nullptr;
+    g_ctx_size = 0;
+  }
+
+  // Worker threads created inside llama_init_from_model inherit the creator's affinity.
+  AffinityScope pin_guard(want_pin, gen_threads);
+
+  llama_context_params cparams = llama_context_default_params();
+  cparams.n_ctx = want_ctx;
+  cparams.n_batch = want_batch;
+  cparams.n_ubatch = want_ubatch;
+  cparams.n_threads = gen_threads;
+  cparams.n_threads_batch = batch_threads;
+  cparams.abort_callback = abort_callback_fn;
+  cparams.abort_callback_data = nullptr;
+
+  bool actual_q8 = configure_flash_and_kv(cparams, kv_q8);
+  g_ctx = llama_init_from_model(g_model, cparams);
+
+  if (g_ctx == nullptr && actual_q8) {
+    LOGW("Q8_0 KV cache / Flash Attention unsupported for this model; falling back to F16");
+    reset_flash_and_kv_f16(cparams);
+    actual_q8 = false;
+    g_ctx = llama_init_from_model(g_model, cparams);
+  }
+
+  if (g_ctx == nullptr) {
+    return false;
+  }
+
+  g_ctx_size = want_ctx;
+  g_ctx_req_kv_q8 = kv_q8;
+  g_ctx_actual_kv_q8 = actual_q8;
+  g_ctx_pinned = pin_guard.is_pinned();
+  g_ctx_threads = gen_threads;
+  g_prev_valid = false;
   return true;
 }
 
@@ -187,7 +408,6 @@ std::string apply_chat_template(const llama_model * model,
     }
   }
 
-  // Fallback formatting when the model has no usable built-in template.
   std::string out;
   for (size_t i = 0; i < n; i++) {
     out += roles[i];
@@ -206,7 +426,6 @@ struct RunStats {
   double gen_ms = 0;
 };
 
-// Returns true when the run finished normally (EOG or max tokens).
 bool run_generation(JNIEnv * env,
                     const jobject cb_obj,
                     const jmethodID on_token,
@@ -218,13 +437,15 @@ bool run_generation(JNIEnv * env,
                     float repeat_penalty,
                     uint32_t n_ctx_req,
                     int32_t n_threads,
+                    int32_t n_prompt_threads,
+                    bool kv_q8,
+                    bool pin_big_cores,
                     std::string & out_text,
                     RunStats & stats) {
   using clock = std::chrono::steady_clock;
 
   const llama_vocab * vocab = llama_model_get_vocab(g_model);
 
-  // --- tokenize prompt -----------------------------------------------------
   int32_t n_prompt = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
                                     nullptr, 0, true, false);
   if (n_prompt < 0) {
@@ -253,10 +474,6 @@ bool run_generation(JNIEnv * env,
   if (n_train > 0 && want_ctx > static_cast<uint32_t>(n_train)) {
     want_ctx = static_cast<uint32_t>(n_train);
   }
-  // Never grow the allocated context to fit an oversized prompt: that silently
-  // bypassed the Kotlin memory preflight and could allocate gigabytes of KV cache.
-  // The Kotlin side trims history to the selected context; if it is still too long,
-  // fail cleanly instead of risking an OOM.
   const int32_t headroom = static_cast<int32_t>(want_ctx) -
       static_cast<int32_t>(prompt_tokens.size()) - 8;
   if (headroom <= 0) {
@@ -272,65 +489,42 @@ bool run_generation(JNIEnv * env,
   const int hw_threads = reported_hw_threads > 0
                              ? static_cast<int>(reported_hw_threads)
                              : gen_threads;
-  // Prompt ingestion is throughput bound, so it can use two more workers than generation.
-  // Generation stays at the caller-selected count (4 on a Helio G100-Ultra): going wider
-  // heats the phone without improving memory-bandwidth-bound token generation.
-  const int batch_threads = std::min(hw_threads, gen_threads + 2);
+  const int batch_threads = n_prompt_threads > 0
+      ? std::min(hw_threads, std::max(gen_threads, n_prompt_threads))
+      : std::min(hw_threads, gen_threads + 2);
 
-  // --- (re)create context if needed --------------------------------------
-  if (g_ctx == nullptr || g_ctx_size != want_ctx) {
-    if (g_ctx != nullptr) {
-      llama_free(g_ctx);
-      g_ctx = nullptr;
-    }
-    llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = want_ctx;
-    // Larger batches make prompt evaluation of long conversations much faster;
-    // capped by the context window and kept RAM-safe on mid-range devices.
-    cparams.n_batch = std::min<uint32_t>(1024, want_ctx);
-    cparams.n_threads = gen_threads;
-    cparams.n_threads_batch = batch_threads;
-    cparams.abort_callback = abort_callback_fn;
-    cparams.abort_callback_data = nullptr;
-    g_ctx = llama_init_from_model(g_model, cparams);
-    if (g_ctx == nullptr) {
-      throw_runtime(env, "failed to create llama context (out of memory?)");
-      return false;
-    }
-    g_ctx_size = want_ctx;
-    g_prev_valid = false; // fresh KV cache
-  } else {
-    llama_set_n_threads(g_ctx, gen_threads, batch_threads);
+  // Use 512 batch / 256 ubatch for better L2 cache locality on Cortex-A76 (512 KB L2).
+  const uint32_t want_batch = std::min<uint32_t>(512, want_ctx);
+  const uint32_t want_ubatch = std::min<uint32_t>(256, want_batch);
+
+  if (!ensure_context(want_ctx, want_batch, want_ubatch, gen_threads, batch_threads,
+                      kv_q8, pin_big_cores)) {
+    throw_runtime(env, "failed to create llama context (out of memory?)");
+    return false;
   }
 
   // --- KV-cache reuse across chat turns ----------------------------------
-  // The new prompt usually extends the previous conversation: keep the exact
-  // common token prefix in the KV cache and decode only the suffix. Any token
-  // mismatch falls back to a full evaluation automatically.
   size_t reuse = 0;
   if (g_prev_valid && !g_prev_tokens.empty()) {
     while (reuse < g_prev_tokens.size() && reuse < prompt_tokens.size() &&
            g_prev_tokens[reuse] == prompt_tokens[reuse]) {
       reuse++;
     }
-    // Always decode at least the final prompt token so its logits exist.
     if (reuse >= prompt_tokens.size()) {
       reuse = prompt_tokens.size() - 1;
     }
-    // Drop previous KV entries at/after the reuse point (old turn tail).
     if (!llama_memory_seq_rm(llama_get_memory(g_ctx), 0, (llama_pos) reuse, -1)) {
       llama_memory_clear(llama_get_memory(g_ctx), true);
       reuse = 0;
     }
   } else {
-    // Fresh run: drop any KV state left from a previous conversation.
     llama_memory_clear(llama_get_memory(g_ctx), true);
     g_prev_valid = false;
   }
 
   // --- sampler chain ------------------------------------------------------
   const int32_t n_vocab = llama_vocab_n_tokens(vocab);
-  std::vector<llama_token> gen_tokens; // decoded generation tokens (for KV tracking)
+  std::vector<llama_token> gen_tokens;
   llama_sampler * smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
   if (temperature <= 0.05f) {
     llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
@@ -348,7 +542,6 @@ bool run_generation(JNIEnv * env,
   auto finish = [&](bool completed) {
     llama_sampler_free(smpl);
     if (completed) {
-      // Remember exactly what now lives in the KV cache for the next turn.
       g_prev_tokens.assign(prompt_tokens.begin(), prompt_tokens.end());
       g_prev_tokens.insert(g_prev_tokens.end(), gen_tokens.begin(), gen_tokens.end());
       g_prev_valid = true;
@@ -361,7 +554,7 @@ bool run_generation(JNIEnv * env,
   // --- prompt prefill (chunked, skipping the reused KV prefix) ------------
   const uint32_t n_batch = llama_n_batch(g_ctx);
   for (size_t i = 0; i < reuse; i++) {
-    llama_sampler_accept(smpl, prompt_tokens[i]); // penalties see the kept prefix
+    llama_sampler_accept(smpl, prompt_tokens[i]);
   }
   const auto t0 = clock::now();
   for (size_t i = reuse; i < prompt_tokens.size(); i += n_batch) {
@@ -371,12 +564,11 @@ bool run_generation(JNIEnv * env,
     }
     const size_t chunk = std::min<size_t>(n_batch, prompt_tokens.size() - i);
     llama_batch batch = llama_batch_get_one(prompt_tokens.data() + i,
-                                           static_cast<int32_t>(chunk));
+                                            static_cast<int32_t>(chunk));
     if (llama_decode(g_ctx, batch) != 0) {
       throw_runtime(env, g_cancel.load() ? "generation cancelled" : "llama_decode failed during prompt evaluation");
       return finish(false);
     }
-    // Feed the prompt into the sampler history so repeat penalties see it.
     for (size_t j = 0; j < chunk; j++) {
       llama_sampler_accept(smpl, prompt_tokens[i + j]);
     }
@@ -384,6 +576,7 @@ bool run_generation(JNIEnv * env,
   stats.prompt_ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
 
   // --- token generation loop ---------------------------------------------
+  AffinityScope gen_affinity(pin_big_cores, gen_threads);
   const auto t1 = clock::now();
   std::string pending_utf8;
   int32_t n_gen = 0;
@@ -393,7 +586,6 @@ bool run_generation(JNIEnv * env,
       break;
     }
 
-    // llama_sampler_sample() accepts the token into the chain internally.
     llama_token tok = llama_sampler_sample(smpl, g_ctx, -1);
 
     if (llama_vocab_is_eog(vocab, tok)) {
@@ -401,8 +593,6 @@ bool run_generation(JNIEnv * env,
       stats.gen_ms = std::chrono::duration<double, std::milli>(clock::now() - t1).count();
       return finish(true);
     }
-
-    gen_tokens.push_back(tok);
 
     char piece_buf[256];
     const int n_piece = llama_token_to_piece(vocab, tok, piece_buf,
@@ -417,7 +607,6 @@ bool run_generation(JNIEnv * env,
           env->CallVoidMethod(cb_obj, on_token, js);
           env->DeleteLocalRef(js);
           if (env->ExceptionCheck()) {
-            // A Java-side failure must not leave a pending exception behind.
             env->ExceptionClear();
           }
         }
@@ -426,6 +615,13 @@ bool run_generation(JNIEnv * env,
     }
     n_gen++;
 
+    // Skip decoding the final sampled token when hitting max_tokens to avoid
+    // an unneeded forward pass; leaving it out of gen_tokens keeps KV reuse exact.
+    if (n_gen >= max_tokens) {
+      break;
+    }
+
+    gen_tokens.push_back(tok);
     llama_batch batch = llama_batch_get_one(&tok, 1);
     if (llama_decode(g_ctx, batch) != 0) {
       if (g_cancel.load(std::memory_order_relaxed)) {
@@ -438,7 +634,6 @@ bool run_generation(JNIEnv * env,
     }
   }
 
-  // Flush any trailing complete bytes (partial code point is dropped on stop).
   if (!pending_utf8.empty() && cb_obj != nullptr && on_token != nullptr) {
     const size_t complete = utf8_complete_prefix(pending_utf8);
     if (complete > 0) {
@@ -462,10 +657,6 @@ bool run_generation(JNIEnv * env,
 // Vision generation (mtmd): one user turn = a single image + a question.
 // ---------------------------------------------------------------------------
 
-// Same streaming/sampling policy as run_generation, but the prompt is split
-// into text and image chunks by mtmd and evaluated with its helpers. KV-cache
-// reuse is deliberately disabled: the cache holds image embeddings, so both
-// the next text turn and the next vision turn start from a fresh cache.
 bool run_generation_vision(JNIEnv * env,
                            const jobject cb_obj,
                            const jmethodID on_token,
@@ -478,13 +669,15 @@ bool run_generation_vision(JNIEnv * env,
                            float repeat_penalty,
                            uint32_t n_ctx_req,
                            int32_t n_threads,
+                           int32_t n_prompt_threads,
+                           bool kv_q8,
+                           bool pin_big_cores,
                            std::string & out_text,
                            RunStats & stats) {
   using clock = std::chrono::steady_clock;
 
   const llama_vocab * vocab = llama_model_get_vocab(g_model);
 
-  // --- decode the image via mtmd's stb-backed decoder ----------------------
   mtmd_helper_init_opt helper_opt = mtmd_helper_init_opt_default();
   mtmd_helper_bitmap_wrapper wrapper =
       mtmd_helper_bitmap_init_from_buf(g_mtmd, image_bytes.data(), image_bytes.size(),
@@ -495,7 +688,6 @@ bool run_generation_vision(JNIEnv * env,
     return false;
   }
 
-  // --- chat prompt with the media marker -----------------------------------
   const char * marker = mtmd_get_marker(g_mtmd);
   if (marker == nullptr) {
     marker = mtmd_default_marker();
@@ -507,8 +699,8 @@ bool run_generation_vision(JNIEnv * env,
   mtmd_input_text input_text;
   input_text.text = prompt.c_str();
   input_text.text_len = prompt.size();
-  input_text.add_special = false;   // the chat template already added BOS
-  input_text.parse_special = true;  // required to recognize the media marker
+  input_text.add_special = false;
+  input_text.parse_special = true;
 
   mtmd_input_chunks * chunks = mtmd_input_chunks_init();
   const mtmd_bitmap * bitmaps[1] = {bitmap};
@@ -517,13 +709,12 @@ bool run_generation_vision(JNIEnv * env,
     mtmd_input_chunks_free(chunks);
     mtmd_bitmap_free(bitmap);
     throw_runtime(env, tokenize_rc == 2 ? "image preprocessing failed"
-                                       : "media marker mismatch in prompt");
+                                        : "media marker mismatch in prompt");
     return false;
   }
 
   const size_t n_prompt_tokens = mtmd_helper_get_n_tokens(chunks);
 
-  // --- context budget (image tokens included) ------------------------------
   const int32_t n_train = llama_model_n_ctx_train(g_model);
   uint32_t want_ctx = n_ctx_req;
   if (want_ctx == 0) {
@@ -549,40 +740,24 @@ bool run_generation_vision(JNIEnv * env,
   const int hw_threads = reported_hw_threads > 0
                              ? static_cast<int>(reported_hw_threads)
                              : gen_threads;
-  const int batch_threads = std::min(hw_threads, gen_threads + 2);
+  const int batch_threads = n_prompt_threads > 0
+      ? std::min(hw_threads, std::max(gen_threads, n_prompt_threads))
+      : std::min(hw_threads, gen_threads + 2);
 
-  // --- (re)create context if needed ----------------------------------------
-  if (g_ctx == nullptr || g_ctx_size != want_ctx) {
-    if (g_ctx != nullptr) {
-      llama_free(g_ctx);
-      g_ctx = nullptr;
-    }
-    llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = want_ctx;
-    cparams.n_batch = std::min<uint32_t>(1024, want_ctx);
-    // Non-causal vision models require image tokens to fit inside one ubatch.
-    cparams.n_ubatch = std::min<uint32_t>(1024, want_ctx);
-    cparams.n_threads = gen_threads;
-    cparams.n_threads_batch = batch_threads;
-    cparams.abort_callback = abort_callback_fn;
-    cparams.abort_callback_data = nullptr;
-    g_ctx = llama_init_from_model(g_model, cparams);
-    if (g_ctx == nullptr) {
-      mtmd_input_chunks_free(chunks);
-      mtmd_bitmap_free(bitmap);
-      throw_runtime(env, "failed to create llama context (out of memory?)");
-      return false;
-    }
-    g_ctx_size = want_ctx;
-  } else {
-    llama_set_n_threads(g_ctx, gen_threads, batch_threads);
+  // Non-causal vision models require image tokens to fit inside one ubatch.
+  const uint32_t want_batch = std::min<uint32_t>(1024, want_ctx);
+  const uint32_t want_ubatch = std::min<uint32_t>(1024, want_ctx);
+  if (!ensure_context(want_ctx, want_batch, want_ubatch, gen_threads, batch_threads,
+                      kv_q8, pin_big_cores)) {
+    mtmd_input_chunks_free(chunks);
+    mtmd_bitmap_free(bitmap);
+    throw_runtime(env, "failed to create llama context (out of memory?)");
+    return false;
   }
 
-  // Vision turns never share KV state with text turns.
   llama_memory_clear(llama_get_memory(g_ctx), true);
   g_prev_valid = false;
 
-  // --- sampler chain (same policy as text runs) -----------------------------
   const int32_t n_vocab = llama_vocab_n_tokens(vocab);
   llama_sampler * smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
   if (temperature <= 0.05f) {
@@ -598,8 +773,6 @@ bool run_generation_vision(JNIEnv * env,
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
   }
 
-  // Chunks/bitmap/sampler belong to this run only; the KV cache keeps image
-  // embeddings, so text-run reuse stays disabled afterwards.
   auto cleanup = [&]() {
     llama_sampler_free(smpl);
     mtmd_input_chunks_free(chunks);
@@ -612,7 +785,6 @@ bool run_generation_vision(JNIEnv * env,
     return false;
   }
 
-  // --- evaluate text + image chunks (mtmd helper) ---------------------------
   const auto t0 = clock::now();
   llama_pos new_n_past = 0;
   const int32_t n_batch = static_cast<int32_t>(llama_n_batch(g_ctx));
@@ -629,7 +801,6 @@ bool run_generation_vision(JNIEnv * env,
     return false;
   }
 
-  // Penalties only see real text tokens; image embeddings carry no token ids.
   const size_t n_chunks = mtmd_input_chunks_size(chunks);
   for (size_t i = 0; i < n_chunks; i++) {
     const mtmd_input_chunk * chunk = mtmd_input_chunks_get(chunks, i);
@@ -642,7 +813,7 @@ bool run_generation_vision(JNIEnv * env,
     }
   }
 
-  // --- token generation loop (identical streaming to text runs) ------------
+  AffinityScope gen_affinity(pin_big_cores, gen_threads);
   const auto t1 = clock::now();
   std::string pending_utf8;
   int32_t n_gen = 0;
@@ -682,6 +853,10 @@ bool run_generation_vision(JNIEnv * env,
     }
     n_gen++;
 
+    if (n_gen >= max_tokens) {
+      break;
+    }
+
     llama_batch batch = llama_batch_get_one(&tok, 1);
     if (llama_decode(g_ctx, batch) != 0) {
       const bool cancelled = g_cancel.load(std::memory_order_relaxed);
@@ -695,7 +870,6 @@ bool run_generation_vision(JNIEnv * env,
     }
   }
 
-  // Flush any trailing complete bytes.
   if (!pending_utf8.empty() && cb_obj != nullptr && on_token != nullptr) {
     const size_t complete = utf8_complete_prefix(pending_utf8);
     if (complete > 0) {
@@ -730,25 +904,20 @@ Java_com_example_core_llm_NativeLlama_nativeBootstrap(JNIEnv *, jclass) {
   static std::once_flag once;
   std::call_once(once, [] {
     llama_backend_init();
+    detect_big_core_topology();
     g_backend_ready.store(true);
     LOGI("llama.cpp backend initialized");
   });
   return g_backend_ready.load() ? JNI_TRUE : JNI_FALSE;
 }
 
-// Loads a GGUF model from a caller-owned fd. The fd is consumed (closed) by
-// this call regardless of the outcome. Returns null on success or a message.
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeLoadFromFd(JNIEnv * env, jclass,
                                                        jint fd, jint n_gpu_layers,
                                                        jobject callback) {
-  // Lock order everywhere: generate mutex first, then model mutex.
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
   std::lock_guard<std::mutex> lock(g_model_mutex);
 
-  // The context owns references into the model: always free the context first.
-  // The previous order freed the model while the context was still alive, which
-  // could crash when the user switched from one GGUF model to another.
   if (g_ctx != nullptr) {
     llama_free(g_ctx);
     g_ctx = nullptr;
@@ -765,7 +934,7 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromFd(JNIEnv * env, jclass,
   g_prev_tokens.clear();
   g_prev_valid = false;
   if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd); // dies before the text model it points to
+    mtmd_free(g_mtmd);
     g_mtmd = nullptr;
   }
 
@@ -793,12 +962,11 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromFd(JNIEnv * env, jclass,
   g_model = llama_model_load_from_file(proc_path, mparams);
 
   if (g_model == nullptr) {
-    // Provider FDs that are not re-openable fall back to direct FILE* reads.
     FILE * f = fdopen(static_cast<int>(fd), "rb");
     if (f != nullptr) {
       g_model = llama_model_load_from_file_ptr(f, mparams);
       if (g_model != nullptr) {
-        g_model_file = f; // owned by us until unload/next load
+        g_model_file = f;
       } else {
         fclose(f);
       }
@@ -806,7 +974,7 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromFd(JNIEnv * env, jclass,
       close(static_cast<int>(fd));
     }
   } else {
-    close(static_cast<int>(fd)); // llama holds its own handle/mapping now
+    close(static_cast<int>(fd));
   }
 
   if (g_model == nullptr) {
@@ -839,7 +1007,7 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromPath(JNIEnv * env, jclass,
   g_prev_tokens.clear();
   g_prev_valid = false;
   if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd); // dies before the text model it points to
+    mtmd_free(g_mtmd);
     g_mtmd = nullptr;
   }
 
@@ -874,7 +1042,6 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromPath(JNIEnv * env, jclass,
 
 JNIEXPORT void JNICALL
 Java_com_example_core_llm_NativeLlama_nativeUnload(JNIEnv *, jclass) {
-  // Wait for any in-flight generation before tearing the model down.
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
   std::lock_guard<std::mutex> lock(g_model_mutex);
   if (g_ctx != nullptr) {
@@ -892,8 +1059,9 @@ Java_com_example_core_llm_NativeLlama_nativeUnload(JNIEnv *, jclass) {
   }
   g_prev_tokens.clear();
   g_prev_valid = false;
+  g_ctx_actual_kv_q8 = false;
   if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd); // dies before the text model it points to
+    mtmd_free(g_mtmd);
     g_mtmd = nullptr;
   }
   LOGI("model unloaded");
@@ -918,7 +1086,6 @@ Java_com_example_core_llm_NativeLlama_nativeLastStats(JNIEnv * env, jclass) {
   return out;
 }
 
-// Returns [modelName, architecture, ctxTrain, vocabSize, chatTemplate] or null.
 JNIEXPORT jobjectArray JNICALL
 Java_com_example_core_llm_NativeLlama_nativeModelInfo(JNIEnv * env, jclass) {
   std::lock_guard<std::mutex> lock(g_generate_mutex);
@@ -961,14 +1128,13 @@ Java_com_example_core_llm_NativeLlama_nativeModelInfo(JNIEnv * env, jclass) {
   return arr;
 }
 
-// Runs one full chat turn. Returns the generated text (also streamed through
-// callback.onToken) or null when cancelled. Throws RuntimeException on errors.
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeGenerate(
     JNIEnv * env, jclass,
     jobjectArray jroles, jobjectArray jcontents,
     jint max_tokens, jfloat temperature, jfloat top_p, jint top_k,
     jfloat repeat_penalty, jint n_ctx, jint n_threads,
+    jint n_prompt_threads, jboolean kv_cache_q8, jboolean pin_big_cores,
     jobject callback) {
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
 
@@ -1029,6 +1195,9 @@ Java_com_example_core_llm_NativeLlama_nativeGenerate(
                                static_cast<float>(repeat_penalty),
                                static_cast<uint32_t>(n_ctx),
                                static_cast<int32_t>(n_threads),
+                               static_cast<int32_t>(n_prompt_threads),
+                               kv_cache_q8 == JNI_TRUE,
+                               pin_big_cores == JNI_TRUE,
                                out_text, stats);
   } catch (...) {
     if (cb.obj != nullptr) {
@@ -1043,7 +1212,6 @@ Java_com_example_core_llm_NativeLlama_nativeGenerate(
   }
 
   if (env->ExceptionCheck()) {
-    // run_generation already queued a RuntimeException; propagate it.
     return nullptr;
   }
 
@@ -1059,12 +1227,9 @@ Java_com_example_core_llm_NativeLlama_nativeGenerate(
   return to_jstring_utf8(env, out_text);
 }
 
-// Honest backend report for the UI: "cpu" on the default CPU-only build, or
-// "cpu+gpu:<device>" when this build carries a GPU (e.g. Vulkan) ggml device.
-// The UI shows this instead of implying NPU/GPU acceleration that is not there.
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeBackendInfo(JNIEnv * env, jclass) {
-  std::string info = "cpu";
+  std::string info = "cpu (arm64 dotprod+fp16)";
   ggml_backend_dev_t gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
   if (gpu != nullptr) {
     const char * name = ggml_backend_dev_name(gpu);
@@ -1075,10 +1240,158 @@ Java_com_example_core_llm_NativeLlama_nativeBackendInfo(JNIEnv * env, jclass) {
   return to_jstring_utf8(env, info);
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_example_core_llm_NativeLlama_nativeKvCacheInfo(JNIEnv * env, jclass) {
+  std::string info = g_ctx_actual_kv_q8 ? "Q8_0+FA" : "F16";
+  if (g_ctx_pinned) {
+    info += "+BigCorePin";
+  }
+  return to_jstring_utf8(env, info);
+}
+
+// Synthetic on-device throughput benchmark on the currently loaded model.
+// Clears KV state before/after so chat history is never affected.
+// Returns [promptMs, genMs, promptTokPerSec, genTokPerSec, kvQ8Active, genTokens].
+JNIEXPORT jfloatArray JNICALL
+Java_com_example_core_llm_NativeLlama_nativeRunBenchmark(
+    JNIEnv * env, jclass,
+    jint n_prompt_tokens_req, jint n_gen_tokens_req,
+    jint n_threads, jint n_prompt_threads,
+    jboolean kv_cache_q8, jboolean pin_big_cores) {
+  using clock = std::chrono::steady_clock;
+  std::lock_guard<std::mutex> run_lock(g_generate_mutex);
+
+  g_cancel.store(false, std::memory_order_relaxed);
+
+  {
+    std::lock_guard<std::mutex> model_lock(g_model_mutex);
+    if (g_model == nullptr) {
+      throw_runtime(env, "no model is loaded");
+      return nullptr;
+    }
+  }
+
+  const int32_t target_prompt = std::clamp<int32_t>(n_prompt_tokens_req, 16, 512);
+  const int32_t target_gen = std::clamp<int32_t>(n_gen_tokens_req, 8, 128);
+  const llama_vocab * vocab = llama_model_get_vocab(g_model);
+
+  const std::string seed_text =
+      "Explain step by step how CPU cache locality, memory bandwidth, and quantized matrix "
+      "multiplication affect transformer inference speed on mobile ARM processors: ";
+  int32_t n_tok = llama_tokenize(vocab, seed_text.c_str(), static_cast<int32_t>(seed_text.size()),
+                                 nullptr, 0, true, false);
+  if (n_tok < 0) n_tok = -n_tok;
+  std::vector<llama_token> base_tokens(static_cast<size_t>(std::max(1, n_tok)));
+  int32_t got = llama_tokenize(vocab, seed_text.c_str(), static_cast<int32_t>(seed_text.size()),
+                               base_tokens.data(), static_cast<int32_t>(base_tokens.size()),
+                               true, false);
+  if (got <= 0) {
+    throw_runtime(env, "benchmark tokenize failed");
+    return nullptr;
+  }
+  base_tokens.resize(static_cast<size_t>(got));
+
+  std::vector<llama_token> prompt_tokens;
+  prompt_tokens.reserve(static_cast<size_t>(target_prompt));
+  while (static_cast<int32_t>(prompt_tokens.size()) < target_prompt) {
+    for (llama_token t : base_tokens) {
+      prompt_tokens.push_back(t);
+      if (static_cast<int32_t>(prompt_tokens.size()) >= target_prompt) break;
+    }
+  }
+
+  const int gen_threads = std::clamp<int>(n_threads, 1, 8);
+  const unsigned int reported_hw = std::thread::hardware_concurrency();
+  const int hw_threads = reported_hw > 0 ? static_cast<int>(reported_hw) : gen_threads;
+  const int batch_threads = n_prompt_threads > 0
+      ? std::min(hw_threads, std::max(gen_threads, static_cast<int>(n_prompt_threads)))
+      : std::min(hw_threads, gen_threads + 2);
+
+  const uint32_t want_ctx = static_cast<uint32_t>(std::max<int32_t>(1024, target_prompt + target_gen + 64));
+  const uint32_t want_batch = std::min<uint32_t>(512, want_ctx);
+  const uint32_t want_ubatch = std::min<uint32_t>(256, want_batch);
+
+  if (!ensure_context(want_ctx, want_batch, want_ubatch, gen_threads, batch_threads,
+                      kv_cache_q8 == JNI_TRUE, pin_big_cores == JNI_TRUE)) {
+    throw_runtime(env, "failed to initialize benchmark context");
+    return nullptr;
+  }
+
+  llama_memory_clear(llama_get_memory(g_ctx), true);
+  g_prev_valid = false;
+
+  const auto t0 = clock::now();
+  const uint32_t n_batch = llama_n_batch(g_ctx);
+  for (size_t i = 0; i < prompt_tokens.size(); i += n_batch) {
+    if (g_cancel.load(std::memory_order_relaxed)) {
+      llama_memory_clear(llama_get_memory(g_ctx), true);
+      throw_runtime(env, "benchmark cancelled");
+      return nullptr;
+    }
+    const size_t chunk = std::min<size_t>(n_batch, prompt_tokens.size() - i);
+    llama_batch batch = llama_batch_get_one(prompt_tokens.data() + i, static_cast<int32_t>(chunk));
+    if (llama_decode(g_ctx, batch) != 0) {
+      llama_memory_clear(llama_get_memory(g_ctx), true);
+      throw_runtime(env, "benchmark prompt decode failed");
+      return nullptr;
+    }
+  }
+  const double prompt_ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+
+  llama_sampler * smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
+  llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+
+  AffinityScope gen_affinity(pin_big_cores == JNI_TRUE, gen_threads);
+  const auto t1 = clock::now();
+  int32_t n_gen = 0;
+  for (int32_t step = 0; step < target_gen; step++) {
+    if (g_cancel.load(std::memory_order_relaxed)) {
+      break;
+    }
+    llama_token tok = llama_sampler_sample(smpl, g_ctx, -1);
+    if (llama_vocab_is_eog(vocab, tok)) {
+      // Substitute a non-EOG token during synthetic throughput measurement so
+      // short EOS replies do not skew the sustained decode rate.
+      tok = base_tokens[static_cast<size_t>(step) % base_tokens.size()];
+    }
+    n_gen++;
+    if (step + 1 < target_gen) {
+      llama_batch batch = llama_batch_get_one(&tok, 1);
+      if (llama_decode(g_ctx, batch) != 0) {
+        break;
+      }
+    }
+  }
+  const double gen_ms = std::chrono::duration<double, std::milli>(clock::now() - t1).count();
+
+  llama_sampler_free(smpl);
+  llama_memory_clear(llama_get_memory(g_ctx), true);
+  g_prev_valid = false;
+
+  const float prompt_tps = prompt_ms > 0.0
+      ? static_cast<float>(prompt_tokens.size() * 1000.0 / prompt_ms)
+      : 0.0f;
+  const float gen_tps = gen_ms > 0.0
+      ? static_cast<float>(n_gen * 1000.0 / gen_ms)
+      : 0.0f;
+
+  float results[6] = {
+      static_cast<float>(prompt_ms),
+      static_cast<float>(gen_ms),
+      prompt_tps,
+      gen_tps,
+      g_ctx_actual_kv_q8 ? 1.0f : 0.0f,
+      static_cast<float>(n_gen)
+  };
+  jfloatArray out = env->NewFloatArray(6);
+  if (out != nullptr) {
+    env->SetFloatArrayRegion(out, 0, 6, results);
+  }
+  return out;
+}
+
 // --- Vision projector (mmproj) ---------------------------------------------
 
-// Loads a multimodal projector (mmproj GGUF) against the loaded text model.
-// The fd is consumed. Returns null on success or an error message.
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeMtmdLoadFromFd(JNIEnv * env, jclass, jint fd) {
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
@@ -1102,7 +1415,7 @@ Java_com_example_core_llm_NativeLlama_nativeMtmdLoadFromFd(JNIEnv * env, jclass,
   mp.warmup = false;
 
   g_mtmd = mtmd_init_from_file(proc_path, g_model, mp);
-  close(static_cast<int>(fd)); // mtmd/gguf holds its own handle/mapping
+  close(static_cast<int>(fd));
   if (g_mtmd == nullptr) {
     return to_jstring_utf8(env, "mtmd could not load this mmproj file (does it match the loaded text model?)");
   }
@@ -1132,15 +1445,13 @@ Java_com_example_core_llm_NativeLlama_nativeMtmdIsVisionReady(JNIEnv *, jclass) 
   return (g_mtmd != nullptr && mtmd_support_vision(g_mtmd)) ? JNI_TRUE : JNI_FALSE;
 }
 
-// Runs one image + question turn through the loaded text model and vision
-// projector. Streams answer text via callback.onToken; returns null when
-// cancelled. Throws RuntimeException on errors.
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeGenerateVision(
     JNIEnv * env, jclass,
     jstring jquestion, jbyteArray jimage,
     jint max_tokens, jfloat temperature, jfloat top_p, jint top_k,
     jfloat repeat_penalty, jint n_ctx, jint n_threads,
+    jint n_prompt_threads, jboolean kv_cache_q8, jboolean pin_big_cores,
     jobject callback) {
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
 
@@ -1205,6 +1516,9 @@ Java_com_example_core_llm_NativeLlama_nativeGenerateVision(
                                       static_cast<float>(repeat_penalty),
                                       static_cast<uint32_t>(n_ctx),
                                       static_cast<int32_t>(n_threads),
+                                      static_cast<int32_t>(n_prompt_threads),
+                                      kv_cache_q8 == JNI_TRUE,
+                                      pin_big_cores == JNI_TRUE,
                                       out_text, stats);
   } catch (...) {
     if (cb.obj != nullptr) {
@@ -1219,7 +1533,6 @@ Java_com_example_core_llm_NativeLlama_nativeGenerateVision(
   }
 
   if (env->ExceptionCheck()) {
-    // run_generation_vision already queued a RuntimeException; propagate it.
     return nullptr;
   }
 

@@ -356,6 +356,11 @@ fun ModelsHubScreen(
           onUnload = {
             viewModel.unloadModelInRegistry(model.id)
           },
+          onRemove = if (!model.id.startsWith("preset_")) {
+            { viewModel.removeImportedModel(model.id) }
+          } else {
+            null
+          },
           modifier = Modifier.animateItem()
         )
       }
@@ -410,6 +415,7 @@ private fun ModelCardItem(
   model: ModelMetadata,
   onLoad: () -> Unit,
   onUnload: () -> Unit,
+  onRemove: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   Card(
@@ -542,24 +548,41 @@ private fun ModelCardItem(
         }
         Spacer(modifier = Modifier.width(8.dp))
 
-        if (model.isLoaded) {
-          OutlinedButton(
-            onClick = onUnload,
-            shape = RoundedCornerShape(8.dp)
-          ) {
-            Icon(Icons.Default.PowerSettingsNew, contentDescription = null, tint = PerformanceBeastRed, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("خروج از RAM", color = PerformanceBeastRed, fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (onRemove != null) {
+            IconButton(
+              onClick = onRemove,
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("delete_model_${model.id}")
+            ) {
+              Icon(
+                Icons.Default.Delete,
+                contentDescription = "حذف مدل واردشده",
+                tint = TextTertiary,
+                modifier = Modifier.size(18.dp)
+              )
+            }
           }
-        } else {
-          Button(
-            onClick = onLoad,
-            colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
-            shape = RoundedCornerShape(8.dp)
-          ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = BackgroundPitchBlack, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("بارگذاری در RAM", color = BackgroundPitchBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          if (model.isLoaded) {
+            OutlinedButton(
+              onClick = onUnload,
+              shape = RoundedCornerShape(8.dp)
+            ) {
+              Icon(Icons.Default.PowerSettingsNew, contentDescription = null, tint = PerformanceBeastRed, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("خروج از RAM", color = PerformanceBeastRed, fontSize = 11.sp)
+            }
+          } else {
+            Button(
+              onClick = onLoad,
+              colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
+              shape = RoundedCornerShape(8.dp)
+            ) {
+              Icon(Icons.Default.PlayArrow, contentDescription = null, tint = BackgroundPitchBlack, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("بارگذاری در RAM", color = BackgroundPitchBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
           }
         }
       }

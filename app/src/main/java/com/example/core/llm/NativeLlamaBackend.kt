@@ -56,6 +56,9 @@ class NativeLlamaBackend : LlamaBackend {
       params.repeatPenalty,
       params.contextTokens,
       params.threads,
+      params.promptThreads,
+      params.kvCacheQuantized,
+      params.bigCorePinning,
       request.onToken
     ) ?: ""
     val cancelled = NativeLlama.nativeLastRunStatus() == 1
@@ -88,6 +91,43 @@ class NativeLlamaBackend : LlamaBackend {
     }
   }
 
+  override fun kvCacheInfo(): String {
+    if (!isAvailable()) return "F16"
+    return try {
+      NativeLlama.nativeKvCacheInfo()
+    } catch (_: Throwable) {
+      "F16"
+    }
+  }
+
+  override fun runBenchmark(
+    promptTokens: Int,
+    genTokens: Int,
+    threads: Int,
+    promptThreads: Int,
+    kvCacheQuantized: Boolean,
+    bigCorePinning: Boolean
+  ): NativeBenchmarkResult? {
+    if (!isAvailable()) return null
+    val raw = NativeLlama.nativeRunBenchmark(
+      promptTokens,
+      genTokens,
+      threads,
+      promptThreads,
+      kvCacheQuantized,
+      bigCorePinning
+    ) ?: return null
+    if (raw.size < 6) return null
+    return NativeBenchmarkResult(
+      promptMs = raw[0],
+      genMs = raw[1],
+      promptTokensPerSec = raw[2],
+      genTokensPerSec = raw[3],
+      kvQuantizedActive = raw[4] >= 0.5f,
+      generatedTokens = raw[5].toInt()
+    )
+  }
+
   override fun loadVisionProjectorFromFd(fd: Int): String? {
     if (!isAvailable()) return "native library unavailable"
     return try {
@@ -102,7 +142,6 @@ class NativeLlamaBackend : LlamaBackend {
     try {
       NativeLlama.nativeMtmdUnload()
     } catch (_: Throwable) {
-      // Unload must never crash the app.
     }
   }
 
@@ -130,6 +169,9 @@ class NativeLlamaBackend : LlamaBackend {
       params.repeatPenalty,
       params.contextTokens,
       params.threads,
+      params.promptThreads,
+      params.kvCacheQuantized,
+      params.bigCorePinning,
       request.onToken
     ) ?: ""
     val cancelled = NativeLlama.nativeLastRunStatus() == 1
