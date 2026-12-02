@@ -25,8 +25,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPink
 import com.example.ui.theme.TextPrimary
@@ -152,7 +154,8 @@ internal class IncrementalMarkdownParser {
 fun MarkdownContent(
   rawText: String,
   modifier: Modifier = Modifier,
-  trailingCaret: Boolean = false
+  trailingCaret: Boolean = false,
+  currentLanguage: AppLanguage = AppLanguage.FA
 ) {
   val parser = remember { IncrementalMarkdownParser() }
   val blocks = remember(rawText) { parser.parse(rawText) }
@@ -229,7 +232,8 @@ fun MarkdownContent(
           Spacer(modifier = Modifier.height(4.dp))
           CodeBlockView(
             code = block.code,
-            language = block.language
+            language = block.language,
+            currentLanguage = currentLanguage
           )
           Spacer(modifier = Modifier.height(4.dp))
         }
@@ -351,7 +355,7 @@ internal fun formatInlineMarkdown(input: String, caret: Boolean = false): Annota
           if (isCode) {
             withStyle(
               SpanStyle(
-                fontFamily = FontFamily.Monospace,
+                fontFamily = SaliMonoFontFamily,
                 color = TextPink,
                 fontWeight = FontWeight.Medium
               )

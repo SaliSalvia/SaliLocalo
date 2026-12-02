@@ -9,10 +9,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import com.example.core.localization.AppLanguage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Random
+import kotlin.coroutines.coroutineContext
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -23,6 +26,93 @@ data class GenerationProgress(
   val previewBitmap: Bitmap? = null
 )
 
+enum class ProceduralArtPalette(
+  val bgColors: IntArray,
+  val primaryGlow: Int,
+  val secondaryGlow: Int,
+  val strokePrimary: Int,
+  val strokeSecondary: Int,
+  val usesIsometricGrid: Boolean = false,
+  val usesCelRings: Boolean = false
+) {
+  CYBERPUNK(
+    bgColors = intArrayOf(
+      Color.rgb(10, 10, 16),
+      Color.rgb(38, 10, 32),
+      Color.rgb(66, 8, 42),
+      Color.rgb(6, 6, 10)
+    ),
+    primaryGlow = Color.argb(90, 255, 42, 133),
+    secondaryGlow = Color.argb(60, 0, 229, 255),
+    strokePrimary = Color.argb(175, 255, 60, 160),
+    strokeSecondary = Color.argb(145, 0, 229, 255)
+  ),
+  ANIME_MANGA(
+    bgColors = intArrayOf(
+      Color.rgb(18, 12, 34),
+      Color.rgb(52, 24, 68),
+      Color.rgb(88, 36, 94),
+      Color.rgb(14, 10, 24)
+    ),
+    primaryGlow = Color.argb(95, 255, 118, 188),
+    secondaryGlow = Color.argb(65, 255, 210, 110),
+    strokePrimary = Color.argb(180, 255, 190, 225),
+    strokeSecondary = Color.argb(160, 140, 220, 255),
+    usesCelRings = true
+  ),
+  PHOTOREALISTIC(
+    bgColors = intArrayOf(
+      Color.rgb(12, 18, 26),
+      Color.rgb(24, 38, 52),
+      Color.rgb(42, 32, 26),
+      Color.rgb(10, 12, 16)
+    ),
+    primaryGlow = Color.argb(85, 255, 178, 102),
+    secondaryGlow = Color.argb(60, 96, 178, 255),
+    strokePrimary = Color.argb(150, 255, 200, 140),
+    strokeSecondary = Color.argb(135, 130, 195, 255)
+  ),
+  DIGITAL_3D(
+    bgColors = intArrayOf(
+      Color.rgb(10, 16, 30),
+      Color.rgb(18, 34, 68),
+      Color.rgb(48, 20, 82),
+      Color.rgb(8, 10, 20)
+    ),
+    primaryGlow = Color.argb(90, 138, 110, 255),
+    secondaryGlow = Color.argb(70, 0, 230, 184),
+    strokePrimary = Color.argb(165, 164, 138, 255),
+    strokeSecondary = Color.argb(155, 42, 236, 198)
+  ),
+  ISOMETRIC_VECTOR(
+    bgColors = intArrayOf(
+      Color.rgb(8, 20, 24),
+      Color.rgb(14, 38, 42),
+      Color.rgb(22, 48, 44),
+      Color.rgb(7, 14, 18)
+    ),
+    primaryGlow = Color.argb(85, 0, 229, 255),
+    secondaryGlow = Color.argb(70, 255, 145, 0),
+    strokePrimary = Color.argb(185, 0, 229, 255),
+    strokeSecondary = Color.argb(165, 255, 171, 64),
+    usesIsometricGrid = true
+  );
+
+  companion object {
+    fun resolve(artStyle: String, prompt: String): ProceduralArtPalette {
+      val s = artStyle.lowercase()
+      val p = prompt.lowercase()
+      return when {
+        s.contains("anime") || s.contains("manga") || p.contains("انیمه") || p.contains("anime") -> ANIME_MANGA
+        s.contains("photo") || s.contains("8k") || p.contains("واقع") || p.contains("photo") -> PHOTOREALISTIC
+        s.contains("3d") || s.contains("digital") || p.contains("سه بعدی") || p.contains("3d") -> DIGITAL_3D
+        s.contains("isometric") || s.contains("vector") || p.contains("ایزومتریک") || p.contains("vector") -> ISOMETRIC_VECTOR
+        else -> CYBERPUNK
+      }
+    }
+  }
+}
+
 object OfflineImageEngine {
 
   /**
@@ -32,145 +122,164 @@ object OfflineImageEngine {
   suspend fun generateArtworkOffline(
     context: Context,
     prompt: String,
-    artStyle: String = "Cyberpunk / Dark Pink",
+    artStyle: String = "Cyberpunk Dark Pink",
     steps: Int = 20,
     seed: Long = System.currentTimeMillis(),
+    language: AppLanguage = AppLanguage.FA,
     onProgress: (GenerationProgress) -> Unit
   ): String {
+    val safeSteps = steps.coerceIn(5, 50)
     val width = 768
     val height = 768
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val random = Random(seed xor prompt.hashCode().toLong())
+    val random = Random(seed xor prompt.hashCode().toLong() xor artStyle.hashCode().toLong())
+    val palette = ProceduralArtPalette.resolve(artStyle, prompt)
 
-    val promptLower = prompt.lowercase()
-    val isCyberpunk = promptLower.contains("سایبر") || promptLower.contains("نئون") || promptLower.contains("تکنولوژی") || promptLower.contains("cyber") || artStyle.contains("Cyberpunk")
+    val stagePrep = if (language == AppLanguage.FA) "آماده‌سازی بوم تصویر محلی..." else "Preparing local preview canvas..."
+    onProgress(GenerationProgress(1, safeSteps, stagePrep))
+    delay(90)
+    coroutineContext.ensureActive()
 
-    // Stage 1: Prepare the procedural preview canvas.
-    onProgress(GenerationProgress(1, steps, "آماده‌سازی بوم تصویر محلی..."))
-    delay(120)
-
-    // Base background gradient
+    // Base background gradient tailored to selected style
     val baseGrad = LinearGradient(
       0f, 0f, width.toFloat(), height.toFloat(),
-      intArrayOf(
-        Color.rgb(10, 10, 16),
-        if (isCyberpunk) Color.rgb(35, 10, 30) else Color.rgb(18, 20, 32),
-        if (isCyberpunk) Color.rgb(60, 8, 38) else Color.rgb(10, 15, 24),
-        Color.rgb(6, 6, 10)
-      ),
+      palette.bgColors,
       floatArrayOf(0f, 0.35f, 0.75f, 1f),
       Shader.TileMode.CLAMP
     )
-    val bgPaint = Paint().apply { shader = baseGrad }
-    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint().apply { shader = baseGrad })
 
-    // Stage 2: Draw simple procedural preview layers (no neural model inference).
-    val stages = listOf(
-      "ترسیم زمینهٔ گرادیانی...",
-      "رسم خطوط و شکل‌های هندسی...",
-      "ترکیب رنگ‌های انتخاب‌شده...",
-      "تکمیل جزئیات گرافیکی...",
-      "آماده‌سازی پیش‌نمایش..."
-    )
+    if (palette.usesIsometricGrid) {
+      val gridPaint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        color = Color.argb(46, 0, 229, 255)
+      }
+      val spacing = 64f
+      var x = -height.toFloat()
+      while (x < width + height) {
+        canvas.drawLine(x, 0f, x + height * 0.58f, height.toFloat(), gridPaint)
+        canvas.drawLine(x + height * 0.58f, 0f, x, height.toFloat(), gridPaint)
+        x += spacing
+      }
+    }
 
-    for (step in 2..steps) {
+    val stages = if (language == AppLanguage.FA) {
+      listOf(
+        "ترسیم زمینهٔ گرادیانی...",
+        "رسم خطوط و شکل‌های هندسی...",
+        "ترکیب رنگ‌های انتخاب‌شده...",
+        "تکمیل جزئیات گرافیکی...",
+        "آماده‌سازی پیش‌نمایش..."
+      )
+    } else {
+      listOf(
+        "Rendering gradient backdrop...",
+        "Drawing procedural geometry...",
+        "Blending selected style palette...",
+        "Refining visual layers...",
+        "Finalizing local preview..."
+      )
+    }
+
+    for (step in 2..safeSteps) {
+      coroutineContext.ensureActive()
       val stageName = stages[(step - 2) % stages.size]
-      delay(75) // Real visual synthesis pacing
+      delay(65)
+      coroutineContext.ensureActive()
 
-      // Draw artistic procedural neural layers
       val layerPaint = Paint().apply {
         isAntiAlias = true
         style = Paint.Style.FILL
       }
 
-      val cx = width / 2f + (random.nextFloat() - 0.5f) * 100
-      val cy = height / 2f + (random.nextFloat() - 0.5f) * 100
-      val radius = 180f + (step * 8f)
+      val cx = width / 2f + (random.nextFloat() - 0.5f) * 180f
+      val cy = height / 2f + (random.nextFloat() - 0.5f) * 180f
+      val radius = 150f + (step * 6f)
 
-      if (isCyberpunk) {
-        // Glowing Neon Pink or Cyber Violet Aura
-        val glowShader = RadialGradient(
-          cx, cy, radius,
-          intArrayOf(
-            Color.argb(80, 255, 42, 133), // Electric Neon Pink
-            Color.argb(50, 180, 50, 240), // Neon Purple
-            Color.argb(20, 0, 229, 255),  // Cyber Cyan
-            Color.TRANSPARENT
-          ),
-          floatArrayOf(0f, 0.4f, 0.75f, 1f),
-          Shader.TileMode.CLAMP
-        )
-        layerPaint.shader = glowShader
-        canvas.drawCircle(cx, cy, radius, layerPaint)
-      }
+      val glowShader = RadialGradient(
+        cx, cy, radius,
+        intArrayOf(
+          palette.primaryGlow,
+          palette.secondaryGlow,
+          Color.TRANSPARENT
+        ),
+        floatArrayOf(0f, 0.55f, 1f),
+        Shader.TileMode.CLAMP
+      )
+      layerPaint.shader = glowShader
+      canvas.drawCircle(cx, cy, radius, layerPaint)
 
-      // Draw futuristic neural geometric vectors & light beams
       val linePaint = Paint().apply {
         isAntiAlias = true
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f + (random.nextFloat() * 4f)
-        color = if (random.nextBoolean()) Color.argb(160, 255, 60, 160) else Color.argb(140, 0, 229, 255)
+        strokeWidth = if (palette.usesCelRings) 3.5f else 2f + (random.nextFloat() * 3.5f)
+        color = if (random.nextBoolean()) palette.strokePrimary else palette.strokeSecondary
       }
 
-      val path = Path()
-      val startX = random.nextFloat() * width
-      val startY = random.nextFloat() * height
-      path.moveTo(startX, startY)
-      for (k in 0..3) {
-        path.quadTo(
-          random.nextFloat() * width,
-          random.nextFloat() * height,
-          random.nextFloat() * width,
-          random.nextFloat() * height
-        )
+      if (palette.usesIsometricGrid) {
+        val boxW = 48f + random.nextFloat() * 88f
+        val left = (cx - boxW / 2f).coerceIn(32f, width - boxW - 32f)
+        val top = (cy - boxW / 2f).coerceIn(32f, height - boxW - 32f)
+        canvas.drawRect(left, top, left + boxW, top + boxW, linePaint)
+      } else {
+        val path = Path()
+        path.moveTo(random.nextFloat() * width, random.nextFloat() * height)
+        for (k in 0..3) {
+          path.quadTo(
+            random.nextFloat() * width,
+            random.nextFloat() * height,
+            random.nextFloat() * width,
+            random.nextFloat() * height
+          )
+        }
+        canvas.drawPath(path, linePaint)
       }
-      canvas.drawPath(path, linePaint)
 
-      // Emit intermediate progress
-      if (step % 5 == 0 || step == steps) {
-        onProgress(GenerationProgress(step, steps, stageName, Bitmap.createBitmap(bitmap)))
+      if (step % 4 == 0 || step == safeSteps) {
+        onProgress(GenerationProgress(step, safeSteps, stageName, Bitmap.createBitmap(bitmap)))
       }
     }
 
-    // Stage 3: High-detail central subject synthesis
+    // Central focal orb / geometric motif
     val subjectPaint = Paint().apply {
       isAntiAlias = true
       style = Paint.Style.FILL
     }
-
-    // Core glowing orb / neural nexus
     val coreGlow = RadialGradient(
       width / 2f, height / 2f, 220f,
       intArrayOf(
-        Color.argb(230, 255, 255, 255),
-        Color.argb(200, 255, 42, 133),
-        Color.argb(120, 140, 20, 220),
+        Color.argb(235, 255, 255, 255),
+        palette.primaryGlow,
+        palette.secondaryGlow,
         Color.TRANSPARENT
       ),
-      floatArrayOf(0f, 0.25f, 0.65f, 1f),
+      floatArrayOf(0f, 0.28f, 0.68f, 1f),
       Shader.TileMode.CLAMP
     )
     subjectPaint.shader = coreGlow
     canvas.drawCircle(width / 2f, height / 2f, 220f, subjectPaint)
 
-    // Dynamic cyber crystalline petals or polygon ring
     val ringPaint = Paint().apply {
       isAntiAlias = true
       style = Paint.Style.STROKE
-      strokeWidth = 4f
-      color = Color.argb(220, 255, 105, 180)
+      strokeWidth = if (palette.usesCelRings) 5f else 3.5f
+      color = palette.strokePrimary
     }
-    for (i in 0 until 12) {
-      val angle = (i * 30.0) * Math.PI / 180.0
-      val rx = width / 2f + (140 * cos(angle)).toFloat()
-      val ry = height / 2f + (140 * sin(angle)).toFloat()
-      canvas.drawCircle(rx, ry, 16f, ringPaint)
+    val ringNodes = if (palette.usesIsometricGrid) 6 else 12
+    for (i in 0 until ringNodes) {
+      val angle = (i * (360.0 / ringNodes)) * Math.PI / 180.0
+      val rx = width / 2f + (142 * cos(angle)).toFloat()
+      val ry = height / 2f + (142 * sin(angle)).toFloat()
+      canvas.drawCircle(rx, ry, if (palette.usesCelRings) 20f else 15f, ringPaint)
     }
 
-    // Final Stage: encode the procedural preview as a local PNG.
-    onProgress(GenerationProgress(steps, steps, "ذخیرهٔ تصویر محلی..."))
-    delay(100)
+    val stageSave = if (language == AppLanguage.FA) "ذخیرهٔ تصویر محلی..." else "Saving local preview..."
+    onProgress(GenerationProgress(safeSteps, safeSteps, stageSave))
+    delay(80)
+    coroutineContext.ensureActive()
 
     val outputFile = File(context.filesDir, "gen_ai_${System.currentTimeMillis()}.png")
     FileOutputStream(outputFile).use { out ->

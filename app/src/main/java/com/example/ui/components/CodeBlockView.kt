@@ -16,12 +16,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,39 +36,52 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.ui.theme.CodeBlockBg
 import com.example.ui.theme.CodeBlockHeaderBg
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TurboActiveGreen
+import kotlinx.coroutines.delay
 
 @Composable
 fun CodeBlockView(
   code: String,
   language: String = "code",
+  currentLanguage: AppLanguage = AppLanguage.FA,
   modifier: Modifier = Modifier
 ) {
   val clipboardManager = LocalClipboardManager.current
   val context = LocalContext.current
+  var copied by remember { mutableStateOf(false) }
+
+  LaunchedEffect(copied) {
+    if (copied) {
+      delay(1500)
+      copied = false
+    }
+  }
 
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(10.dp))
+      .clip(RoundedCornerShape(12.dp))
       .background(CodeBlockBg)
-      .border(1.dp, SurfaceCardBorder, RoundedCornerShape(10.dp))
+      .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
   ) {
     // Header Bar
     Row(
       modifier = Modifier
         .fillMaxWidth()
         .background(CodeBlockHeaderBg)
-        .padding(horizontal = 12.dp, vertical = 6.dp),
+        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -76,25 +96,27 @@ fun CodeBlockView(
         Text(
           text = language.ifEmpty { "source" },
           color = TextSecondary,
-          fontSize = 12.sp,
+          fontSize = 11.5.sp,
           fontWeight = FontWeight.Medium,
-          fontFamily = FontFamily.Monospace
+          fontFamily = SaliMonoFontFamily
         )
       }
 
       IconButton(
         onClick = {
           clipboardManager.setText(AnnotatedString(code))
-          Toast.makeText(context, "کد در حافظه کپی شد", Toast.LENGTH_SHORT).show()
+          copied = true
+          val msg = if (currentLanguage == AppLanguage.FA) "کد در حافظه کپی شد" else "Code copied"
+          Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         },
         modifier = Modifier
-          .size(32.dp)
+          .minimumInteractiveComponentSize()
           .testTag("copy_code_button")
       ) {
         Icon(
-          imageVector = Icons.Default.ContentCopy,
-          contentDescription = "کپی کد",
-          tint = TextSecondary,
+          imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+          contentDescription = AppStrings.copyText(currentLanguage),
+          tint = if (copied) TurboActiveGreen else TextSecondary,
           modifier = Modifier.size(16.dp)
         )
       }
@@ -112,7 +134,7 @@ fun CodeBlockView(
         color = TextPrimary,
         fontSize = 12.5.sp,
         lineHeight = 19.sp,
-        fontFamily = FontFamily.Monospace
+        fontFamily = SaliMonoFontFamily
       )
     }
   }

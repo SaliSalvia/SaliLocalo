@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.core.asr.NativeAsrBackend
 import com.example.core.asr.RealAsrEngine
 import com.example.core.llm.ConversationCompactor
@@ -145,7 +146,8 @@ data class ChatUiState(
   val appLanguage: AppLanguage = AppLanguage.FA,
   val isBatteryOptimizationIgnored: Boolean = false,
   val kvCacheInfoLabel: String = "Q8_0 + Flash Attention",
-  val benchmarkState: BenchmarkUiState = BenchmarkUiState()
+  val benchmarkState: BenchmarkUiState = BenchmarkUiState(),
+  val pendingChatDraft: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -188,6 +190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   private var activeGenerationJob: Job? = null
   private var activeImageGenerationJob: Job? = null
+  private var activeModelLoadJob: Job? = null
   private var benchmarkJob: Job? = null
   private var imageGenerationToken: Long = 0L
   private var messagesObservationJob: Job? = null
@@ -196,9 +199,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val savedLang = prefs.getString("app_language", "FA") ?: "FA"
     val initialLang = if (savedLang == "EN") AppLanguage.EN else AppLanguage.FA
     val savedTtsSpeed = prefs.getFloat("tts_speed", 1.0f).coerceIn(0.6f, 1.4f)
+    val savedUserMode = prefs.getString("user_mode_level", "BALANCED")
+      ?.takeIf { it == "SIMPLE" || it == "BALANCED" || it == "ADVANCED" } ?: "BALANCED"
     val initialParams = genParamsStore.load()
+    audioEngine.setPreferredLanguage(initialLang)
     _uiState.value = _uiState.value.copy(
       appLanguage = initialLang,
+      userModeLevel = savedUserMode,
       generationParams = initialParams,
       activeContextTokens = initialParams.contextTokens,
       ttsSpeed = savedTtsSpeed,
@@ -221,6 +228,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     refreshInferenceBackendLabel()
   }
 
+  private fun tr(fa: String, en: String): String =
+    if (_uiState.value.appLanguage == AppLanguage.FA) fa else en
+
+  override fun onCleared() {
+    super.onCleared()
+    InferenceWakeCoordinator.onStopRequested = null
+    activeGenerationJob?.cancel()
+    activeImageGenerationJob?.cancel()
+    activeModelLoadJob?.cancel()
+    benchmarkJob?.cancel()
+    llmEngine.cancel()
+    asrEngine.cancel()
+    if (micRecorder.isRecording) {
+      micRecorder.stop()
+    }
+    audioEngine.shutdown()
+    InferenceWakeCoordinator.releaseAll(getApplication())
+  }
+
   private fun setupResourceGuard() {
     viewModelScope.launch {
       resourceGuard.snapshot.collectLatest { snap ->
@@ -237,9 +263,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     resourceGuard.onEmergencyAiStopRequested = { reason ->
       viewModelScope.launch(Dispatchers.Main) {
-        stopGeneration()
+        stopGeneration(showNotice = false)
         _uiState.value = _uiState.value.copy(
-          statusNotice = "AI Paused — Resource limit reached: $reason (در حال خنک‌سازی)"
+          statusNotice = tr(
+            "توقف ایمن هوش مصنوعی ($reason) — در حال خنک‌سازی و آزادسازی حافظه.",
+            "AI paused safely ($reason) — cooling down & freeing memory."
+          )
         )
       }
     }
@@ -247,7 +276,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     resourceGuard.onAiResumeAllowed = {
       viewModelScope.launch(Dispatchers.Main) {
         _uiState.value = _uiState.value.copy(
-          statusNotice = "حافظهٔ آزاد سیستم دوباره کافی شد؛ هوش مصنوعی آماده است."
+          statusNotice = tr(
+            "حافظهٔ آزاد سیستم دوباره کافی شد؛ هوش مصنوعی آماده است.",
+            "System memory & thermals recovered; local AI is ready."
+          )
         )
       }
     }
@@ -293,7 +325,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val launched = HyperOsSettingsHelper.openBatteryOptimizationSettings(getApplication())
     if (!launched) {
       _uiState.update {
-        it.copy(statusNotice = "باز کردن مستقیم تنظیمات باتری HyperOS ممکن نشد؛ از Settings > Apps > Sali-Localo بخش Battery Saver را روی «بدون محدودیت» بگذارید.")
+        it.copy(
+          statusNotice = tr(
+            "باز کردن مستقیم تنظیمات باتری HyperOS ممکن نشد؛ از Settings > Apps > Sali-Localo بخش Battery Saver را روی «بدون محدودیت» بگذارید.",
+            "Could not open Battery Settings directly. Go to Settings > Apps > Sali-Localo and set Battery Saver to Unrestricted."
+          )
+        )
       }
     }
   }
@@ -302,7 +339,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val launched = HyperOsSettingsHelper.openAutostartSettings(getApplication())
     if (!launched) {
       _uiState.update {
-        it.copy(statusNotice = "باز کردن مستقیم Autostart ممکن نشد؛ از اپلیکیشن Security شیائومی گزینهٔ Autostart را برای Sali-Localo فعال کنید.")
+        it.copy(
+          statusNotice = tr(
+            "باز کردن مستقیم Autostart ممکن نشد؛ از اپلیکیشن Security شیائومی گزینهٔ Autostart را برای Sali-Localo فعال کنید.",
+            "Could not open Autostart directly. Enable Autostart for Sali-Localo inside Xiaomi Security."
+          )
+        )
       }
     }
   }
@@ -346,7 +388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       chatDao.getAllSessions().collectLatest { sessionList ->
         if (sessionList.isEmpty()) {
-          createNewSession("گفت‌وگوی آفلاین ۱")
+          createNewSession(tr("گفت‌وگوی آفلاین ۱", "Offline Chat 1"))
         } else {
           val currentId = _uiState.value.currentSession?.id
           val selected = sessionList.find { it.id == currentId } ?: sessionList.first()
@@ -360,7 +402,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun createNewSession(title: String = "گفت‌وگوی جدید") {
+  fun createNewSession(title: String = AppStrings.newChat(_uiState.value.appLanguage)) {
     viewModelScope.launch(Dispatchers.IO) {
       val newSession = ChatSessionEntity(
         title = title,
@@ -411,11 +453,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .sanitized()
       genParamsStore.save(updatedParams)
       withContext(Dispatchers.Main) {
+        val lang = _uiState.value.appLanguage
+        val modeLabel = AppStrings.performanceModeTitle(mode, lang)
         _uiState.value = _uiState.value.copy(
           performanceMode = mode,
           generationParams = updatedParams,
           deviceTuning = tuning,
-          statusNotice = "پروفایل ${mode.title}: ${updatedParams.threads} نخ تولید و ${updatedParams.promptThreads} نخ پردازش پرامپت برای اجرای بعدی اعمال شد."
+          statusNotice = tr(
+            "پروفایل $modeLabel: ${updatedParams.threads} نخ تولید و ${updatedParams.promptThreads} نخ پردازش پرامپت برای اجرای بعدی اعمال شد.",
+            "$modeLabel: ${updatedParams.threads} decode & ${updatedParams.promptThreads} prefill threads applied."
+          )
         )
       }
     }
@@ -426,14 +473,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setUserModeLevel(level: String) {
-    _uiState.value = _uiState.value.copy(userModeLevel = level)
+    val normalized = level.takeIf { it == "SIMPLE" || it == "BALANCED" || it == "ADVANCED" } ?: "BALANCED"
+    prefs.edit().putString("user_mode_level", normalized).apply()
+    _uiState.value = _uiState.value.copy(userModeLevel = normalized)
   }
 
   fun toggleAirplaneModeTest() {
     val current = _uiState.value.airplaneModeTestEnabled
     _uiState.value = _uiState.value.copy(
       airplaneModeTestEnabled = !current,
-      statusNotice = if (!current) "نشانگر تست آفلاین فعال شد؛ این برنامه تنظیم شبکه یا حالت هواپیمای Android را تغییر نمی‌دهد." else "نشانگر تست آفلاین غیرفعال شد."
+      statusNotice = if (!current) {
+        tr(
+          "نشانگر تست آفلاین فعال شد؛ این برنامه تنظیم شبکه یا حالت هواپیمای Android را تغییر نمی‌دهد.",
+          "Offline test UI badge enabled; system radio and airplane mode remain unchanged."
+        )
+      } else {
+        tr(
+          "نشانگر تست آفلاین غیرفعال شد.",
+          "Offline test UI badge disabled."
+        )
+      }
     )
   }
 
@@ -467,7 +526,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(
           attachedFiles = _uiState.value.attachedFiles + inspected,
           ragSummary = ragEngine.getSummary(),
-          statusNotice = "فایل ${inspected.fileName} نمایه شد و آماده تحلیل است."
+          statusNotice = tr(
+            "فایل ${inspected.fileName} نمایه شد و آماده تحلیل است.",
+            "${inspected.fileName} indexed and ready for analysis."
+          )
         )
       }
     }
@@ -476,12 +538,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   /** Clear rejection instead of silently attaching a model format this build cannot execute. */
   private fun unsupportedModelMessage(fileName: String): String? {
     return when (fileName.substringAfterLast('.', "").lowercase()) {
-      "safetensors", "ckpt", "pt", "pth", "vae", "sft" ->
-        "این فایل یک مدل diffusion (SDXL/Flux) است. llama.cpp آن را اجرا نمی‌کند و Sali-Localo در این نسخه فقط GGUF متنی و Whisper را اجرا می‌کند."
-      "rar", "7z" ->
-        "آرشیو RAR/7Z پشتیبانی نمی‌شود. فقط ZIP قابل بررسی است؛ برای مدل، فایل GGUF را مستقیم انتخاب کنید."
-      "onnx", "mnn", "tflite" ->
-        "این فرمت مدل در این نسخه runtime ندارد. فقط GGUF (llama.cpp) و Whisper GGUF اجرا می‌شوند."
+      "safetensors", "ckpt", "pt", "pth", "vae", "sft" -> tr(
+        "این فایل یک مدل diffusion (SDXL/Flux) است. llama.cpp آن را اجرا نمی‌کند و Sali-Localo در این نسخه فقط GGUF متنی و Whisper را اجرا می‌کند.",
+        "This file is a diffusion checkpoint (SDXL/Flux). Sali-Localo runs GGUF text/vision and Whisper GGUF models only."
+      )
+      "rar", "7z" -> tr(
+        "آرشیو RAR/7Z پشتیبانی نمی‌شود. فقط ZIP قابل بررسی است؛ برای مدل، فایل GGUF را مستقیم انتخاب کنید.",
+        "RAR/7Z archives are not supported. Pick a ZIP archive for inspection or a GGUF file directly."
+      )
+      "onnx", "mnn", "tflite" -> tr(
+        "این فرمت مدل در این نسخه runtime ندارد. فقط GGUF (llama.cpp) و Whisper GGUF اجرا می‌شوند.",
+        "This model format has no runtime in this build. Only GGUF (llama.cpp) and Whisper GGUF are runnable."
+      )
       else -> null
     }
   }
@@ -523,33 +591,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun exportSessionAsMarkdown(): String {
     val session = _uiState.value.currentSession
     val messages = _uiState.value.messages
+    val isFa = _uiState.value.appLanguage == AppLanguage.FA
     val sb = StringBuilder()
-    sb.append("# ").append(session?.title ?: "گفت‌وگو").append('\n').append('\n')
+    sb.append("# ").append(session?.title ?: if (isFa) "گفت‌وگو" else "Conversation").append('\n').append('\n')
     if (messages.isEmpty()) {
-      sb.append("(این گفت‌وگو خالی است)").append('\n').append('\n')
+      sb.append(if (isFa) "(این گفت‌وگو خالی است)" else "(Empty conversation)").append('\n').append('\n')
     }
     for (msg in messages) {
       when (msg.role) {
-        "user" -> sb.append("## 🧑 کاربر").append('\n').append('\n').append(msg.content).append('\n').append('\n')
+        "user" -> sb.append(if (isFa) "## 🧑 کاربر" else "## 🧑 User").append('\n').append('\n').append(msg.content).append('\n').append('\n')
         "assistant" -> {
-          sb.append("## 🤖 دستیار").append('\n').append('\n')
+          sb.append(if (isFa) "## 🤖 دستیار" else "## 🤖 Assistant").append('\n').append('\n')
           msg.thinkingContent?.takeIf { it.isNotBlank() }?.let {
-            sb.append("> 💭 استدلال مدل:").append('\n').append("> ")
+            sb.append(if (isFa) "> 💭 استدلال مدل:" else "> 💭 Model Reasoning:").append('\n').append("> ")
               .append(it.replace("\n", "\n> ")).append('\n').append('\n')
           }
           sb.append(msg.content).append('\n').append('\n')
           msg.imageResultUri?.takeIf { it.isNotBlank() }?.let {
-            sb.append("(تصویر تولیدشده در مسیر: ").append(it).append(")").append('\n').append('\n')
+            sb.append(if (isFa) "(تصویر تولیدشده در مسیر: " else "(Generated artwork path: ").append(it).append(")").append('\n').append('\n')
           }
         }
         else -> sb.append("### ").append(msg.role).append('\n').append('\n').append(msg.content).append('\n').append('\n')
       }
     }
-    sb.append("---").append('\n').append("_Sali-Localo — استنتاج آفلاین روی دستگاه_").append('\n')
+    sb.append("---").append('\n')
+      .append(if (isFa) "_Sali-Localo — استنتاج آفلاین روی دستگاه_" else "_Sali-Localo — On-device offline inference_").append('\n')
     return sb.toString()
   }
 
   fun executeRagQuery(query: String) {
+    if (query.trim().length < 2) {
+      _uiState.value = _uiState.value.copy(ragResults = emptyList())
+      return
+    }
     viewModelScope.launch(Dispatchers.IO) {
       val results = ragEngine.retrieve(query)
       withContext(Dispatchers.Main) {
@@ -558,12 +632,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun clearRagQuery() {
+    _uiState.value = _uiState.value.copy(ragResults = emptyList())
+  }
+
   fun clearRagIndex() {
     ragEngine.clearIndex()
     _uiState.value = _uiState.value.copy(
       ragSummary = ragEngine.getSummary(),
       ragResults = emptyList(),
-      statusNotice = "حافظه وکتور محلی پاکسازی شد."
+      statusNotice = tr("حافظه وکتور محلی پاکسازی شد.", "Local RAG index cleared.")
     )
   }
 
@@ -588,18 +666,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val model = modelRegistry.storedModels.value.find { it.id == modelId }
     if (capability != ModelCapability.TEXT && capability != ModelCapability.CODE) {
       _uiState.value = _uiState.value.copy(
-        statusNotice = "در این نسخه فقط استنتاج متنی GGUF (llama.cpp) فعال است؛ مدل تصویری/چندوجهی بارگذاری نمی‌شود."
+        statusNotice = tr(
+          "در این نسخه فقط استنتاج متنی GGUF (llama.cpp) فعال است؛ مدل تصویری/چندوجهی بارگذاری نمی‌شود.",
+          "This build only executes GGUF text/vision (llama.cpp); separate diffusion weights cannot be loaded."
+        )
       )
       return
     }
     if (model == null || !model.filePath.startsWith("content:")) {
       _uiState.value = _uiState.value.copy(
-        statusNotice = "این مورد فقط یک پیشنهاد کاتالوگ است و فایل GGUF آن روی دستگاه نیست. ابتدا فایل را از حافظهٔ گوشی وارد کنید."
+        statusNotice = tr(
+          "این مورد فقط یک پیشنهاد کاتالوگ است و فایل GGUF آن روی دستگاه نیست. ابتدا فایل را از حافظهٔ گوشی وارد کنید.",
+          "Catalog entry only — no file on disk yet. Tap Import GGUF to pick a local model file."
+        )
       )
       return
     }
-    // The button used to flip an isLoaded flag without touching llama.cpp. Route it
-    // through the exact same native loader that the file picker uses.
     loadGgufFromUri(
       uri = Uri.parse(model.filePath),
       fileName = model.fileName,
@@ -614,13 +696,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         modelRegistry.storedModels.value.find { it.id == modelId }?.filePath == uri
       } == true
       if (!wasActive) {
-        // A non-active entry in the list must never tear down the model that is
-        // currently serving chat; just clear its bookkeeping flag.
         modelRegistry.unloadModel(modelId)
         return@launch
       }
-      // Native unload waits for the generation mutex; cancel first so the UI is not
-      // left looking frozen while a long reply finishes.
       stopGeneration(showNotice = false)
       llmEngine.unload()
       modelRegistry.unloadModel(modelId)
@@ -629,7 +707,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           textSlotModel = GgufInferenceEngine.DEFAULT_TEXT_SLOT,
           visionProjectorLabel = null,
           isVisionReady = false,
-          statusNotice = "مدل از حافظه خارج شد و منابع آزاد شدند."
+          statusNotice = tr("مدل از حافظه خارج شد و منابع آزاد شدند.", "Model unloaded and memory freed.")
         )
       }
     }
@@ -652,7 +730,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             textSlotModel = if (wasActive) GgufInferenceEngine.DEFAULT_TEXT_SLOT else _uiState.value.textSlotModel,
             visionProjectorLabel = if (wasActive) null else _uiState.value.visionProjectorLabel,
             isVisionReady = if (wasActive) false else _uiState.value.isVisionReady,
-            statusNotice = "مدل واردشده از فهرست ذخیره‌شده حذف شد."
+            statusNotice = tr("مدل واردشده از فهرست ذخیره‌شده حذف شد.", "Imported model removed from saved list.")
           )
         }
       }
@@ -660,20 +738,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun loadGgufFromUri(uri: Uri, fileName: String, sizeFormatted: String, targetSlot: String = "TEXT") {
-    viewModelScope.launch(Dispatchers.IO) {
+    activeModelLoadJob?.cancel()
+    activeModelLoadJob = viewModelScope.launch(Dispatchers.IO) {
       if (targetSlot != "TEXT") {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
-            statusNotice = "تولید تصویر پیکسلی در این نسخه پشتیبانی نمی‌شود (موتور diffusion بسته‌بندی نشده است). فایل GGUF متنی را از بخش گفت‌وگو یا مدل‌ها بارگذاری کنید."
+            statusNotice = tr(
+              "تولید تصویر پیکسلی در این نسخه پشتیبانی نمی‌شود (موتور diffusion بسته‌بندی نشده است). فایل GGUF متنی را از بخش گفت‌وگو یا مدل‌ها بارگذاری کنید.",
+              "Pixel diffusion models are not bundled in this build. Load a text/vision GGUF model from Chat or Models."
+            )
           )
         }
         return@launch
       }
+      val resolvedName = resolveDisplayName(uri, fileName)
+      if (!isActive) return@launch
 
       val modelSizeBytes = queryModelSizeBytes(uri) ?: parseFormattedSizeToBytes(sizeFormatted)
       if (modelSizeBytes == null) {
         withContext(Dispatchers.Main) {
-          _uiState.value = _uiState.value.copy(statusNotice = "اندازهٔ فایل مدل مشخص نیست؛ برای ایمنی بارگذاری نشد.")
+          _uiState.value = _uiState.value.copy(
+            statusNotice = tr(
+              "اندازهٔ فایل مدل مشخص نیست؛ برای ایمنی بارگذاری نشد.",
+              "Unable to determine model file size; load cancelled for safety."
+            )
+          )
         }
         return@launch
       }
@@ -709,7 +798,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (!parsed.isValid) {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
-            statusNotice = "فایل انتخاب‌شده GGUF معتبر نیست یا فرادادهٔ آن قابل‌خواندن نیست؛ مدل بارگذاری نشد."
+            statusNotice = tr(
+              "فایل انتخاب‌شده GGUF معتبر نیست یا فرادادهٔ آن قابل‌خواندن نیست؛ مدل بارگذاری نشد.",
+              "Selected file is not a valid GGUF model or metadata could not be read."
+            )
           )
         }
         return@launch
@@ -723,6 +815,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         llmEngine.unload()
       }
 
+      if (!isActive) return@launch
+
       // Real load through llama.cpp. The descriptor is passed straight to native
       // code so multi-GB weights are memory-mapped, never copied.
       val pfd = try {
@@ -733,16 +827,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (pfd == null) {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
-            statusNotice = "باز کردن فایل مدل ممکن نشد؛ مدل بارگذاری نشد."
+            statusNotice = tr(
+              "باز کردن فایل مدل ممکن نشد؛ مدل بارگذاری نشد.",
+              "Could not open model file descriptor; load cancelled."
+            )
           )
         }
         return@launch
       }
 
+      if (!isActive) {
+        pfd.close()
+        return@launch
+      }
+
+      val displayModelName = parsed.modelName.ifBlank { resolvedName }
       withContext(Dispatchers.Main) {
         _uiState.value = _uiState.value.copy(
           modelLoadPercent = 0,
-          statusNotice = "در حال بارگذاری ${parsed.modelName} (${actualSizeFormatted})…"
+          statusNotice = tr(
+            "در حال بارگذاری $displayModelName ($actualSizeFormatted)…",
+            "Loading $displayModelName ($actualSizeFormatted)…"
+          )
         )
       }
 
@@ -753,7 +859,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
             modelLoadPercent = null,
-            statusNotice = "دسترسی به فایل مدل ممکن نشد: ${t.message ?: "خطای ناشناخته"}"
+            statusNotice = tr(
+              "دسترسی به فایل مدل ممکن نشد: ${t.message ?: "خطای ناشناخته"}",
+              "Failed to access model file: ${t.message ?: "Unknown error"}"
+            )
           )
         }
         return@launch
@@ -763,12 +872,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "model_load",
-          "در حال بارگذاری مدل ${parsed.modelName}…"
+          tr("در حال بارگذاری مدل $displayModelName…", "Loading $displayModelName…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
         llmEngine.loadFromFileDescriptor(fd) { percent ->
-          // Keep progress in the dedicated progress bar; do not spam the snackbar with
-          // a new status notice every 10%.
-          _uiState.update { it.copy(modelLoadPercent = percent.toInt().coerceIn(0, 100)) }
+          if (isActive) {
+            _uiState.update { it.copy(modelLoadPercent = percent.toInt().coerceIn(0, 100)) }
+          }
         }
       } finally {
         InferenceWakeCoordinator.release(getApplication(), "model_load")
@@ -776,8 +886,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
       when (outcome) {
         is RealLlmEngine.LoadOutcome.Success -> {
-          // Never advertise the model's training window as the runtime context: the
-          // user-selected (and memory-checked) value is what llama.cpp actually allocates.
           val effectiveContext = if (outcome.contextTrain in 1 until requestedContext) {
             outcome.contextTrain
           } else {
@@ -800,12 +908,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           modelRegistry.markModelLoadedByUri(uri.toString(), ModelCapability.TEXT)
 
           val memMb = if (outcome.memoryDeltaKb >= 0) outcome.memoryDeltaKb / 1024 else -1
-          val memNote = if (memMb >= 0) " PSS اندازه‌گیری‌شدهٔ اپ: ${memMb}MB." else ""
+          val memNote = if (memMb >= 0) {
+            tr(" PSS اپ: ${memMb}MB.", " App PSS: ${memMb}MB.")
+          } else ""
           val contextNote = if (effectiveContext != requestedContext) {
-            " context به ${effectiveContext} توکن (محدودیت مدل) کاهش یافت."
-          } else {
-            ""
-          }
+            tr(" context به $effectiveContext توکن محدود شد.", " Context capped to $effectiveContext tokens.")
+          } else ""
           val warningNote = preflight.second.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
           val kvModeText = if (updatedParams.kvCacheQuantized) "Q8_0 + Flash Attention" else "F16"
           withContext(Dispatchers.Main) {
@@ -817,7 +925,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               generationParams = updatedParams,
               modelLoadPercent = null,
               kvCacheInfoLabel = kvModeText,
-              statusNotice = "مدل «${slot.modelName}» بارگذاری شد و آمادهٔ استنتاج است.$memNote$contextNote$warningNote"
+              statusNotice = tr(
+                "مدل «${slot.modelName}» بارگذاری شد و آماده است.$memNote$contextNote$warningNote",
+                "Loaded «${slot.modelName}» ready for offline inference.$memNote$contextNote$warningNote"
+              )
             )
           }
         }
@@ -829,7 +940,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               visionProjectorLabel = null,
               isVisionReady = false,
               modelLoadPercent = null,
-              statusNotice = "بارگذاری مدل ناموفق بود: ${outcome.reason}"
+              statusNotice = tr(
+                "بارگذاری مدل ناموفق بود: ${outcome.reason}",
+                "Model load failed: ${outcome.reason}"
+              )
             )
           }
         }
@@ -848,6 +962,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     null
   }
 
+  private fun resolveDisplayName(uri: Uri, fallback: String): String {
+    val queried = try {
+      getApplication<Application>().contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+          val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (cursor.moveToFirst() && nameCol >= 0) cursor.getString(nameCol) else null
+        }
+    } catch (_: Exception) {
+      null
+    }
+    return queried?.takeIf { it.isNotBlank() }
+      ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+      ?: fallback
+  }
+
   private fun parseFormattedSizeToBytes(sizeFormatted: String): Long? {
     val match = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(B|KB|MB|GB|TB)", RegexOption.IGNORE_CASE)
       .find(sizeFormatted) ?: return null
@@ -864,22 +994,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun setPresetTextModel(presetName: String, arch: String, quant: String, size: String) {
-    // Catalog presets are recommendations only — no weights are bundled. Loading
-    // a fake entry would claim inference that cannot happen.
     _uiState.value = _uiState.value.copy(
-      statusNotice = "«$presetName» فقط یک پیشنهاد کاتالوگ است و فایل آن روی دستگاه نیست. برای اجرای واقعی، فایل GGUF مدل را از حافظهٔ گوشی وارد کنید."
+      statusNotice = tr(
+        "«$presetName» فقط یک پیشنهاد کاتالوگ است و فایل آن روی دستگاه نیست. برای اجرای واقعی، فایل GGUF مدل را از حافظهٔ گوشی وارد کنید.",
+        "«$presetName» is a catalog recommendation. Import the GGUF file from device storage to run it locally."
+      )
     )
   }
 
   fun setPresetImageModel(presetName: String, quant: String, size: String) {
     _uiState.value = _uiState.value.copy(
-      statusNotice = "«$presetName» در این نسخه قابل اجرا نیست: موتور تولید تصویر پیکسلی واقعی بسته‌بندی نشده است."
+      statusNotice = tr(
+        "«$presetName» در این نسخه قابل اجرا نیست: موتور تولید تصویر پیکسلی واقعی بسته‌بندی نشده است.",
+        "«$presetName» is inactive in this build: no pixel diffusion engine is bundled."
+      )
     )
   }
 
   fun rejectImageModelImport() {
     _uiState.value = _uiState.value.copy(
-      statusNotice = "مدل تصویری/diffusion در این نسخه اجرا نمی‌شود. Sali-Localo فقط GGUF متنی را با llama.cpp اجرا می‌کند؛ فایل SDXL/Flux (safetensors/ckpt) قابل بارگذاری نیست."
+      statusNotice = tr(
+        "مدل تصویری/diffusion در این نسخه اجرا نمی‌شود. Sali-Localo فقط GGUF متنی را با llama.cpp اجرا می‌کند؛ فایل SDXL/Flux (safetensors/ckpt) قابل بارگذاری نیست.",
+        "Diffusion checkpoints are not supported in this build. Only GGUF text/vision models run natively on llama.cpp."
+      )
     )
   }
 
@@ -887,7 +1024,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val session = _uiState.value.currentSession ?: return
     if (activeGenerationJob?.isActive == true || _uiState.value.isStreaming || _uiState.value.isGeneratingImage) {
       _uiState.value = _uiState.value.copy(
-        statusNotice = "یک تولید در حال اجراست؛ ابتدا آن را متوقف کنید یا پاسخ را کامل کنید."
+        statusNotice = tr(
+          "یک تولید در حال اجراست؛ ابتدا آن را متوقف کنید یا پاسخ را کامل کنید.",
+          "Generation is already running; stop it or wait for completion."
+        )
       )
       return
     }
@@ -896,17 +1036,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     if (trimmed.isEmpty() && stagedFiles.isEmpty()) return
 
-    // Reject new work while the measured memory / Android thermal guard is latched.
     val resourceSnapshot = _uiState.value.resourceSnapshot
     if (resourceSnapshot == null || !resourceSnapshot.isAiExecutionAllowed) {
       _uiState.value = _uiState.value.copy(
-        statusNotice = "اجرای AI متوقف است: ${resourceSnapshot?.activeConstraintReason ?: "پایش اولیهٔ منابع هنوز آماده نیست"}. وضعیت دستگاه را بررسی کنید."
+        statusNotice = tr(
+          "اجرای AI متوقف است: ${resourceSnapshot?.activeConstraintReason ?: "پایش اولیهٔ منابع هنوز آماده نیست"}. وضعیت دستگاه را بررسی کنید.",
+          "AI execution paused: ${resourceSnapshot?.activeConstraintReason ?: "Resource guard initializing"}. Check Hardware status."
+        )
       )
       return
     }
 
-    // 1. Use the context llama.cpp actually allocated for this model. The old
-    // ContextOptimizer value was displayed in the UI but never passed to native code.
     val requestedParams = _uiState.value.generationParams
     val loadedContext = _uiState.value.textSlotModel.contextLength
     val effectiveContext = if (loadedContext in 1 until requestedParams.contextTokens) {
@@ -921,17 +1061,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val routed = AiRouter.routeRequest(trimmed, stagedFiles)
     _uiState.value = _uiState.value.copy(routerNotice = routed.explanationFa)
 
-    // Vision path: an attached image with a loaded mmproj projector goes to
-    // real multimodal inference (mtmd), not to a text summary of the file.
     val attachedImage = stagedFiles.firstOrNull { it.category == com.example.files.FileCategory.IMAGE }
     if (attachedImage != null) {
       if (_uiState.value.isVisionReady) {
         activeGenerationJob?.cancel()
-        executeVisionGeneration(session.id, trimmed.ifBlank { "این تصویر را توصیف کن." }, attachedImage)
+        executeVisionGeneration(
+          session.id,
+          trimmed.ifBlank { tr("این تصویر را توصیف کن.", "Describe this image.") },
+          attachedImage
+        )
         return
       }
       _uiState.value = _uiState.value.copy(
-        statusNotice = "برای تحلیل واقعی تصویر، ابتدا مدل متنی و سپس پروژکتور بینایی (mmproj) را از بخش «مدل‌ها» بارگذاری کنید."
+        statusNotice = tr(
+          "برای تحلیل واقعی تصویر، ابتدا مدل متنی و سپس پروژکتور بینایی (mmproj) را از بخش «مدل‌ها» بارگذاری کنید.",
+          "Load a text GGUF model and matching mmproj projector in the Models tab for offline vision."
+        )
       )
       return
     }
@@ -990,7 +1135,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               _liveStream.value = LiveStreamState()
               _uiState.value = _uiState.value.copy(
                 isStreaming = false,
-                statusNotice = "هیچ مدل متنی واقعی بارگذاری نشده است. از بخش «مدل‌ها» یک فایل GGUF وارد کنید تا استنتاج آفلاین واقعی فعال شود."
+                statusNotice = tr(
+                  "هیچ مدل متنی واقعی بارگذاری نشده است. از بخش «مدل‌ها» یک فایل GGUF وارد کنید تا استنتاج آفلاین واقعی فعال شود.",
+                  "No GGUF text model loaded yet. Import a GGUF file in the Models tab to chat offline."
+                )
               )
             }
             return@launch
@@ -999,7 +1147,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           InferenceWakeCoordinator.acquire(
             getApplication(),
             "chat_gen",
-            "در حال استنتاج آفلاین (${effectiveParams.threads} نخ • KV ${if (effectiveParams.kvCacheQuantized) "Q8_0" else "F16"})…"
+            tr(
+              "در حال استنتاج آفلاین (${effectiveParams.threads} نخ • KV ${if (effectiveParams.kvCacheQuantized) "Q8_0" else "F16"})…",
+              "Generating offline (${effectiveParams.threads}T • KV ${if (effectiveParams.kvCacheQuantized) "Q8_0" else "F16"})…"
+            ),
+            AppStrings.stop(_uiState.value.appLanguage)
           )
           XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
 
@@ -1043,7 +1195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _liveStream.value = LiveStreamState()
                 _uiState.value = _uiState.value.copy(
                   isStreaming = false,
-                  statusNotice = "استنتاج ناموفق بود: ${outcome.reason}"
+                  statusNotice = tr("استنتاج ناموفق بود: ${outcome.reason}", "Inference failed: ${outcome.reason}")
                 )
               }
             }
@@ -1060,18 +1212,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               tokenBatcher.flushNow()
               thinkingBatcher.flushNow()
 
+              val stoppedSuffix = tr("\n\n(تولید توسط کاربر متوقف شد)", "\n\n(Stopped by user)")
               val assistantMsg = ChatMessageEntity(
                 sessionId = session.id,
                 role = "assistant",
-                content = if (wasCancelled) "$finalFullAnswer\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
+                content = if (wasCancelled) "$finalFullAnswer$stoppedSuffix" else finalFullAnswer,
                 thinkingContent = finalThinking.ifBlank { null },
                 thinkingDurationMs = completed?.promptMs ?: 0L,
                 tokensPerSecond = finalTps
               )
               chatDao.insertMessage(assistantMsg)
 
-              if (session.title == "گفت‌وگوی آفلاین ۱" || session.title == "گفت‌وگوی جدید") {
-                val newTitle = trimmed.take(24).ifEmpty { "تحلیل محلی" }
+              if (session.title == "گفت‌وگوی آفلاین ۱" || session.title == "گفت‌وگوی جدید" ||
+                  session.title == "Offline Chat 1" || session.title == "New Chat") {
+                val newTitle = trimmed.take(24).ifEmpty { tr("تحلیل محلی", "Local Analysis") }
                 chatDao.updateSession(session.copy(title = newTitle, updatedAt = System.currentTimeMillis()))
               }
 
@@ -1206,7 +1360,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       compactionSummaries[sessionId] = summary
       withContext(Dispatchers.Main) {
         _uiState.update {
-          it.copy(statusNotice = "گفت‌وگوی طولانی جمع‌بندی شد (${aged.size} پیام قدیمی در خلاصهٔ نشست ادغام شد).")
+          it.copy(
+            statusNotice = tr(
+              "گفت‌وگوی طولانی جمع‌بندی شد (${aged.size} پیام قدیمی در خلاصهٔ نشست ادغام شد).",
+              "Long conversation compacted (${aged.size} older turns summarized into session memory)."
+            )
+          )
         }
       }
       summary
@@ -1225,8 +1384,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (guardSnapshot == null || !guardSnapshot.isAiExecutionAllowed) {
       _uiState.update {
         it.copy(
-          statusNotice = "اجرای AI متوقف است: " +
-            (guardSnapshot?.activeConstraintReason ?: "پایش اولیهٔ منابع هنوز آماده نیست.")
+          statusNotice = tr("اجرای AI متوقف است: ", "AI execution paused: ") +
+            (guardSnapshot?.activeConstraintReason ?: tr("پایش اولیهٔ منابع هنوز آماده نیست.", "Initial resource monitor not ready yet."))
         )
       }
       return
@@ -1235,7 +1394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val userMsg = ChatMessageEntity(
       sessionId = sessionId,
       role = "user",
-      content = "🖼️ [تحلیل بینایی آفلاین]: " + question,
+      content = tr("🖼️ [تحلیل بینایی آفلاین]: ", "🖼️ [Offline Vision]: ") + question,
       attachmentsJson = "IMAGE:" + image.fileName + ":" + image.sizeFormatted
     )
     _uiState.value = _uiState.value.copy(
@@ -1277,7 +1436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _liveStream.value = LiveStreamState()
             _uiState.value = _uiState.value.copy(
               isStreaming = false,
-              statusNotice = "خواندن فایل تصویر ممکن نشد."
+              statusNotice = tr("خواندن فایل تصویر ممکن نشد.", "Could not read selected image file.")
             )
           }
           return@launch
@@ -1286,7 +1445,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "vision_gen",
-          "در حال تحلیل بینایی آفلاین…"
+          tr("در حال تحلیل بینایی آفلاین…", "Running offline vision analysis…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
         XiaomiOptimizer.applyThreadPriority(_uiState.value.performanceMode)
 
@@ -1310,7 +1470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               _liveStream.value = LiveStreamState()
               _uiState.value = _uiState.value.copy(
                 isStreaming = false,
-                statusNotice = "استنتاج بینایی ناموفق بود: " + outcome.reason
+                statusNotice = tr("استنتاج بینایی ناموفق بود: ", "Vision inference failed: ") + outcome.reason
               )
             }
           }
@@ -1327,10 +1487,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tokenBatcher.flushNow()
             thinkingBatcher.flushNow()
 
+            val stoppedSuffix = tr("\n\n(تولید توسط کاربر متوقف شد)", "\n\n(Stopped by user)")
             val assistantMsg = ChatMessageEntity(
               sessionId = sessionId,
               role = "assistant",
-              content = if (wasCancelled) finalFullAnswer + "\n\n(تولید توسط کاربر متوقف شد)" else finalFullAnswer,
+              content = if (wasCancelled) finalFullAnswer + stoppedSuffix else finalFullAnswer,
               thinkingContent = finalThinking.ifBlank { null },
               thinkingDurationMs = completed?.promptMs ?: 0L,
               tokensPerSecond = finalTps
@@ -1349,24 +1510,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun executeOfflineImageGeneration(sessionId: Long, promptText: String) {
+  fun executeOfflineImageGeneration(
+    sessionId: Long,
+    promptText: String,
+    artStyle: String = "Cyberpunk Dark Pink",
+    steps: Int = 15
+  ) {
     val guardSnapshot = _uiState.value.resourceSnapshot
     if (guardSnapshot == null || !guardSnapshot.isAiExecutionAllowed) {
       _uiState.update { current ->
         current.copy(
-          statusNotice = "اجرای تصویر متوقف است: ${guardSnapshot?.activeConstraintReason ?: "پایش اولیهٔ منابع هنوز آماده نیست"}. وضعیت دستگاه را بررسی کنید."
+          statusNotice = tr(
+            "اجرای تصویر متوقف است: ${guardSnapshot?.activeConstraintReason ?: "پایش اولیهٔ منابع هنوز آماده نیست"}. وضعیت دستگاه را بررسی کنید.",
+            "Artwork rendering paused: ${guardSnapshot?.activeConstraintReason ?: "Resource monitor not ready yet"}. Check device health."
+          )
         )
       }
       return
     }
     cancelActiveImageGeneration()
     val generationId = ++imageGenerationToken
+    val activeLang = _uiState.value.appLanguage
     activeImageGenerationJob = viewModelScope.launch {
       try {
         val userMsg = ChatMessageEntity(
           sessionId = sessionId,
           role = "user",
-          content = "🎨 [تولید تصویر آفلاین]: $promptText"
+          content = tr("🎨 [تولید تصویر آفلاین]: ", "🎨 [Offline Artwork]: ") + promptText
         )
         _uiState.value = _uiState.value.copy(
           messages = _uiState.value.messages + userMsg,
@@ -1382,8 +1552,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           OfflineImageEngine.generateArtworkOffline(
             context = getApplication(),
             prompt = promptText,
-            artStyle = "Cyberpunk Dark Pink",
-            steps = 15
+            artStyle = artStyle,
+            steps = steps.coerceIn(5, 50),
+            language = activeLang
           ) { progress ->
             if (generationId == imageGenerationToken) {
               _uiState.update { current -> current.copy(imageProgress = progress) }
@@ -1394,8 +1565,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val assistantMsg = ChatMessageEntity(
           sessionId = sessionId,
           role = "assistant",
-          content = "تصویر محلی بر اساس پرامپت شما آماده شد:\n\n> \"$promptText\"",
-          thinkingContent = "خروجی توسط مسیر ترسیم محلی برنامه ساخته شد؛ اندازه‌گیری مصرف runtime مدل در دسترس نیست.",
+          content = tr(
+            "تصویر محلی بر اساس پرامپت شما آماده شد:\n\n> \"$promptText\"",
+            "Local procedural artwork rendered from your prompt:\n\n> \"$promptText\""
+          ),
+          thinkingContent = tr(
+            "خروجی توسط مسیر ترسیم محلی برنامه ساخته شد؛ اندازه‌گیری مصرف runtime مدل در دسترس نیست.",
+            "Rendered by the built-in procedural graphics pipeline."
+          ),
           imageResultUri = imagePath
         )
 
@@ -1406,7 +1583,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         throw cancelled
       } catch (error: Exception) {
         _uiState.update { current ->
-          current.copy(statusNotice = "تولید تصویر ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}")
+          current.copy(
+            statusNotice = tr(
+              "تولید تصویر ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}",
+              "Image generation failed: ${error.localizedMessage ?: "Unknown error"}"
+            )
+          )
         }
       } finally {
         if (generationId == imageGenerationToken) {
@@ -1439,17 +1621,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isStreaming = false,
         isGeneratingImage = false,
         imageProgress = null,
-        statusNotice = if (showNotice) "تولید جاری متوقف شد." else current.statusNotice
+        statusNotice = if (showNotice) tr("تولید جاری متوقف شد.", "Generation stopped.") else current.statusNotice
       )
     }
   }
 
   fun setLanguage(lang: AppLanguage) {
     prefs.edit().putString("app_language", lang.name).apply()
+    audioEngine.setPreferredLanguage(lang)
     _uiState.value = _uiState.value.copy(appLanguage = lang)
   }
 
-  /** Persists and applies the TTS speech speed (0.6x\u20131.4x). */
+  /** Persists and applies the TTS speech speed (0.6x–1.4x). */
   fun setTtsSpeed(speed: Float) {
     val clamped = speed.coerceIn(0.6f, 1.4f)
     prefs.edit().putFloat("tts_speed", clamped).apply()
@@ -1472,7 +1655,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       generationParams = capped,
       activeContextTokens = capped.contextTokens,
       statusNotice = if (capped.contextTokens != sanitized.contextTokens) {
-        "context به حداکثر پنجرهٔ مدل بارگذاری‌شده (${modelContext}) محدود شد."
+        tr(
+          "context به حداکثر پنجرهٔ مدل بارگذاری‌شده (${modelContext}) محدود شد.",
+          "Context capped to loaded model window ($modelContext)."
+        )
       } else {
         _uiState.value.statusNotice
       }
@@ -1484,7 +1670,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.value = _uiState.value.copy(
       generationParams = GenerationParams(),
       activeContextTokens = GenerationParams.DEFAULT_CONTEXT_TOKENS,
-      statusNotice = "پارامترهای تولید به حالت امن پیش‌فرض بازگشتند."
+      statusNotice = tr(
+        "پارامترهای تولید به حالت امن پیش‌فرض بازگشتند.",
+        "Generation parameters reset to hardware-safe defaults."
+      )
     )
   }
 
@@ -1495,7 +1684,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val sizeBytes = queryModelSizeBytes(uri)
       if (sizeBytes == null) {
         withContext(Dispatchers.Main) {
-          _uiState.value = _uiState.value.copy(statusNotice = "اندازهٔ فایل مدل صوتی مشخص نیست؛ بارگذاری نشد.")
+          _uiState.value = _uiState.value.copy(
+            statusNotice = tr(
+              "اندازهٔ فایل مدل صوتی مشخص نیست؛ بارگذاری نشد.",
+              "Speech model file size unavailable; load cancelled."
+            )
+          )
         }
         return@launch
       }
@@ -1515,22 +1709,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
       if (pfd == null) {
         withContext(Dispatchers.Main) {
-          _uiState.value = _uiState.value.copy(statusNotice = "باز کردن فایل مدل صوتی ممکن نشد.")
+          _uiState.value = _uiState.value.copy(
+            statusNotice = tr("باز کردن فایل مدل صوتی ممکن نشد.", "Could not open speech model file.")
+          )
         }
         return@launch
       }
 
+      val resolvedName = resolveDisplayName(uri, fileName)
       withContext(Dispatchers.Main) {
-        _uiState.value = _uiState.value.copy(statusNotice = "در حال بارگذاری مدل Whisper…")
+        _uiState.value = _uiState.value.copy(
+          statusNotice = tr(
+            "در حال بارگذاری مدل Whisper ($resolvedName)…",
+            "Loading Whisper model ($resolvedName)…"
+          )
+        )
       }
 
       val outcome = try {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "whisper_load",
-          "در حال بارگذاری مدل صوتی Whisper…"
+          tr("در حال بارگذاری مدل صوتی Whisper…", "Loading Whisper speech model…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
-        asrEngine.loadFromFileDescriptor(pfd.detachFd(), labelHint = fileName)
+        asrEngine.loadFromFileDescriptor(pfd.detachFd(), labelHint = resolvedName)
       } finally {
         InferenceWakeCoordinator.release(getApplication(), "whisper_load")
       }
@@ -1538,11 +1741,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       when (outcome) {
         is RealAsrEngine.LoadOutcome.Success -> {
           val memMb = if (outcome.memoryDeltaKb >= 0) outcome.memoryDeltaKb / 1024 else -1
-          val memNote = if (memMb >= 0) " (${memMb} MB حافظهٔ اندازه‌گیری‌شده)" else ""
+          val memNote = if (memMb >= 0) tr(" (${memMb} MB حافظه)", " (${memMb} MB RAM)") else ""
           withContext(Dispatchers.Main) {
             _uiState.value = _uiState.value.copy(
               asrModelLabel = outcome.modelLabel,
-              statusNotice = "مدل صوتی «${outcome.modelLabel}» بارگذاری شد.$memNote"
+              statusNotice = tr(
+                "مدل صوتی «${outcome.modelLabel}» بارگذاری شد.$memNote",
+                "Whisper model «${outcome.modelLabel}» loaded.$memNote"
+              )
             )
           }
         }
@@ -1550,7 +1756,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           withContext(Dispatchers.Main) {
             _uiState.value = _uiState.value.copy(
               asrModelLabel = null,
-              statusNotice = "بارگذاری مدل صوتی ناموفق بود: ${outcome.reason}"
+              statusNotice = tr(
+                "بارگذاری مدل صوتی ناموفق بود: ${outcome.reason}",
+                "Whisper model load failed: ${outcome.reason}"
+              )
             )
           }
         }
@@ -1561,6 +1770,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   // --- On-device 2..6 thread auto-tuning benchmark -------------------------
 
   fun stopBenchmark() {
+    llmEngine.cancel()
     benchmarkJob?.cancel()
     benchmarkJob = null
     InferenceWakeCoordinator.release(getApplication(), "benchmark")
@@ -1577,20 +1787,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun runOnDeviceBenchmark() {
     if (_uiState.value.isStreaming || _uiState.value.isGeneratingImage || _uiState.value.benchmarkState.isRunning) {
       _uiState.update {
-        it.copy(statusNotice = "ابتدا استنتاج یا بنچمارک فعال را متوقف کنید.")
+        it.copy(statusNotice = tr("ابتدا استنتاج یا بنچمارک فعال را متوقف کنید.", "Stop active generation or benchmark first."))
       }
       return
     }
     if (!llmEngine.isLoaded) {
       _uiState.update {
-        it.copy(statusNotice = "ابتدا یک مدل GGUF متنی بارگذاری کنید تا بنچمارک واقعی روی آن اجرا شود.")
+        it.copy(statusNotice = tr(
+          "ابتدا یک مدل GGUF متنی بارگذاری کنید تا بنچمارک واقعی روی آن اجرا شود.",
+          "Load a text GGUF model first to run the live thread benchmark."
+        ))
       }
       return
     }
     val guard = _uiState.value.resourceSnapshot
     if (guard == null || !guard.isAiExecutionAllowed) {
       _uiState.update {
-        it.copy(statusNotice = "بنچمارک به‌دلیل محدودیت حافظه یا حرارت فعلی اجرا نشد: ${guard?.activeConstraintReason ?: "پایش منابع"}")
+        it.copy(statusNotice = tr(
+          "بنچمارک به‌دلیل محدودیت حافظه یا حرارت فعلی اجرا نشد: ${guard?.activeConstraintReason ?: "پایش منابع"}",
+          "Benchmark blocked by resource guard: ${guard?.activeConstraintReason ?: "Measuring"}."
+        ))
       }
       return
     }
@@ -1613,7 +1829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           it.copy(
             benchmarkState = BenchmarkUiState(
               isRunning = true,
-              currentStepLabel = "آماده‌سازی بنچمارک واقعی…",
+              currentStepLabel = tr("آماده‌سازی بنچمارک واقعی…", "Preparing live benchmark…"),
               samples = emptyList(),
               selection = null,
               batteryTempStartCelsius = startTemp,
@@ -1628,14 +1844,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "benchmark",
-          "در حال بنچمارک واقعی ۲ تا ۶ نخ روی دستگاه…"
+          tr("در حال بنچمارک واقعی ۲ تا ۶ نخ روی دستگاه…", "Running 2–6 thread device benchmark…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
         XiaomiOptimizer.applyThreadPriority(PerformanceMode.HYPER_TURBO)
 
         for (t in threadCandidates) {
           if (!isActive) break
           if (_uiState.value.resourceSnapshot?.isAiExecutionAllowed == false) {
-            failureNote = "گارد حرارتی یا حافظه بنچمارک را پیش از تکمیل متوقف کرد."
+            failureNote = tr(
+              "گارد حرارتی یا حافظه بنچمارک را پیش از تکمیل متوقف کرد.",
+              "Thermal or memory guard stopped the benchmark early."
+            )
             break
           }
 
@@ -1643,7 +1863,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
               it.copy(
                 benchmarkState = it.benchmarkState.copy(
-                  currentStepLabel = "در حال تست $t نخ روی مدل فعال…"
+                  currentStepLabel = tr("در حال تست $t نخ روی مدل فعال…", "Benchmarking $t threads on loaded model…")
                 )
               )
             }
@@ -1726,7 +1946,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
                 statusNotice = String.format(
                   java.util.Locale.US,
-                  "بهترین حالت اعمال شد: %d نخ تولید (%.1f tok/s) و %d نخ پرامپت (%.1f tok/s)",
+                  tr(
+                    "بهترین حالت اعمال شد: %d نخ تولید (%.1f tok/s) و %d نخ پرامپت (%.1f tok/s)",
+                    "Optimal config applied: %d decode threads (%.1f tok/s), %d prefill (%.1f tok/s)"
+                  ),
                   selection.optimalGenThreads,
                   selection.peakGenTokPerSec,
                   selection.optimalPromptThreads,
@@ -1743,9 +1966,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                   isRunning = false,
                   currentStepLabel = null,
                   batteryTempEndCelsius = endTemp,
-                  errorMessage = failureNote ?: "داده‌ای از بنچمارک به دست نیامد."
+                  errorMessage = failureNote ?: tr("داده‌ای از بنچمارک به دست نیامد.", "No benchmark samples recorded.")
                 ),
-                statusNotice = failureNote ?: "اجرای بنچمارک ناموفق بود."
+                statusNotice = failureNote ?: tr("اجرای بنچمارک ناموفق بود.", "Benchmark failed.")
               )
             }
           }
@@ -1776,7 +1999,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       withContext(Dispatchers.Main) {
         _uiState.value = _uiState.value.copy(
           asrModelLabel = null,
-          statusNotice = "مدل صوتی از حافظه خارج شد."
+          statusNotice = tr("مدل صوتی از حافظه خارج شد.", "Speech model unloaded.")
         )
       }
     }
@@ -1794,7 +2017,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (!llmEngine.isLoaded) {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
-            statusNotice = "ابتدا مدل متنی (GGUF) را بارگذاری کنید؛ پروژکتور بینایی به آن وصل می‌شود."
+            statusNotice = tr(
+              "ابتدا مدل متنی (GGUF) را بارگذاری کنید؛ پروژکتور بینایی به آن وصل می‌شود.",
+              "Load the primary GGUF text model first; the vision projector attaches to it."
+            )
           )
         }
         return@launch
@@ -1803,7 +2029,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val sizeBytes = queryModelSizeBytes(uri)
       if (sizeBytes == null) {
         withContext(Dispatchers.Main) {
-          _uiState.value = _uiState.value.copy(statusNotice = "اندازهٔ فایل mmproj مشخص نیست؛ بارگذاری نشد.")
+          _uiState.value = _uiState.value.copy(
+            statusNotice = tr(
+              "اندازهٔ فایل mmproj مشخص نیست؛ بارگذاری نشد.",
+              "mmproj file size unavailable; load cancelled."
+            )
+          )
         }
         return@launch
       }
@@ -1824,28 +2055,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
       if (pfd == null) {
         withContext(Dispatchers.Main) {
-          _uiState.value = _uiState.value.copy(statusNotice = "باز کردن فایل پروژکتور بینایی ممکن نشد.")
+          _uiState.value = _uiState.value.copy(
+            statusNotice = tr(
+              "باز کردن فایل پروژکتور بینایی ممکن نشد.",
+              "Could not open vision projector file."
+            )
+          )
         }
         return@launch
       }
 
+      val resolvedName = resolveDisplayName(uri, fileName)
       withContext(Dispatchers.Main) {
-        _uiState.value = _uiState.value.copy(statusNotice = "در حال بارگذاری پروژکتور بینایی…")
+        _uiState.value = _uiState.value.copy(
+          statusNotice = tr(
+            "در حال بارگذاری پروژکتور بینایی ($resolvedName)…",
+            "Loading vision projector ($resolvedName)…"
+          )
+        )
       }
 
       val error = llmEngine.loadVisionProjectorFromFileDescriptor(pfd.detachFd())
       withContext(Dispatchers.Main) {
         if (error == null) {
           _uiState.value = _uiState.value.copy(
-            visionProjectorLabel = fileName,
+            visionProjectorLabel = resolvedName,
             isVisionReady = llmEngine.isVisionReady(),
-            statusNotice = "پروژکتور بینایی بارگذاری شد؛ حالا می‌توانید عکس را در گفت‌وگو پیوست کنید و دربارهٔ آن بپرسید."
+            statusNotice = tr(
+              "پروژکتور بینایی بارگذاری شد؛ حالا می‌توانید عکس را در گفت‌وگو پیوست کنید و دربارهٔ آن بپرسید.",
+              "Vision projector loaded; attach an image in Chat to ask about it."
+            )
           )
         } else {
           _uiState.value = _uiState.value.copy(
             visionProjectorLabel = null,
             isVisionReady = false,
-            statusNotice = "بارگذاری پروژکتور بینایی ناموفق بود: " + error
+            statusNotice = tr(
+              "بارگذاری پروژکتور بینایی ناموفق بود: ",
+              "Failed to load vision projector: "
+            ) + error
           )
         }
       }
@@ -1859,7 +2107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(
           visionProjectorLabel = null,
           isVisionReady = false,
-          statusNotice = "پروژکتور بینایی از حافظه خارج شد."
+          statusNotice = tr("پروژکتور بینایی از حافظه خارج شد.", "Vision projector unloaded.")
         )
       }
     }
@@ -1878,18 +2126,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (!asrEngine.isLoaded) {
         withContext(Dispatchers.Main) {
           _uiState.value = _uiState.value.copy(
-            statusNotice = "ابتدا یک مدل Whisper (GGUF) را وارد کنید تا رونویسی واقعی صوت فعال شود."
+            statusNotice = tr(
+              "ابتدا یک مدل Whisper (GGUF) را وارد کنید تا رونویسی واقعی صوت فعال شود.",
+              "Load a Whisper GGUF model first to enable offline transcription."
+            )
           )
         }
         return@launch
       }
 
+      val resolvedName = resolveDisplayName(uri, fileName)
       _uiState.update { it.copy(isTranscribing = true, lastTranscription = null) }
 
       val decoded = PcmDecoder.decodeTo16kMono(getApplication(), uri)
       if (decoded == null) {
         _uiState.update {
-          it.copy(isTranscribing = false, statusNotice = "فایل صوتی قابل رمزگشایی نبود یا مسیریاب صوتی ندارد: $fileName")
+          it.copy(
+            isTranscribing = false,
+            statusNotice = tr(
+              "فایل صوتی قابل رمزگشایی نبود یا مسیریاب صوتی ندارد: $resolvedName",
+              "Audio file could not be decoded or has no audio track: $resolvedName"
+            )
+          )
         }
         return@launch
       }
@@ -1898,7 +2156,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "asr_transcribe",
-          "در حال رونویسی آفلاین صوت با Whisper…"
+          tr("در حال رونویسی آفلاین صوت با Whisper…", "Transcribing audio with Whisper…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
         asrEngine.transcribe(
           samples = decoded.samples,
@@ -1922,14 +2181,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
           it.copy(
             isTranscribing = false,
-            lastTranscription = outcome.result.text.ifBlank { "(متنی شناسایی نشد)" },
-            statusNotice = "رونویسی واقعی کامل شد — زبان: ${outcome.result.language} — طول صوت: ${minutes}:${seconds.toString().padStart(2, '0')}"
+            lastTranscription = outcome.result.text.ifBlank { tr("(متنی شناسایی نشد)", "(No speech detected)") },
+            statusNotice = tr(
+              "رونویسی واقعی کامل شد — زبان: ${outcome.result.language} — طول صوت: ${minutes}:${seconds.toString().padStart(2, '0')}",
+              "Transcription complete — Language: ${outcome.result.language} — Duration: ${minutes}:${seconds.toString().padStart(2, '0')}"
+            )
           )
         }
       }
       is RealAsrEngine.TranscribeOutcome.Failure -> {
         _uiState.update {
-          it.copy(isTranscribing = false, statusNotice = "رونویسی ناموفق بود: ${outcome.reason}")
+          it.copy(
+            isTranscribing = false,
+            statusNotice = tr("رونویسی ناموفق بود: ${outcome.reason}", "Transcription failed: ${outcome.reason}")
+          )
         }
       }
     }
@@ -1944,9 +2209,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.value = _uiState.value.copy(
       isRecordingMic = started,
       statusNotice = if (started) {
-        "ضبط میکروفون شروع شد؛ برای پایان و رونویسی، دکمهٔ توقف ضبط را بزنید."
+        tr(
+          "ضبط میکروفون شروع شد؛ برای پایان و رونویسی، دکمهٔ توقف ضبط را بزنید.",
+          "Mic recording started; tap Stop to transcribe."
+        )
       } else {
-        "شروع ضبط ممکن نشد؛ میکروفون اشغال است یا مجوز RECORD_AUDIO داده نشده است."
+        tr(
+          "شروع ضبط ممکن نشد؛ میکروفون اشغال است یا مجوز RECORD_AUDIO داده نشده است.",
+          "Could not start mic recording; ensure RECORD_AUDIO permission is granted."
+        )
       }
     )
   }
@@ -1957,12 +2228,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val samples = micRecorder.stop()
     _uiState.value = _uiState.value.copy(isRecordingMic = false)
     if (samples.isEmpty()) {
-      _uiState.value = _uiState.value.copy(statusNotice = "چیزی ضبط نشد یا ضبط خیلی کوتاه بود.")
+      _uiState.value = _uiState.value.copy(
+        statusNotice = tr("چیزی ضبط نشد یا ضبط خیلی کوتاه بود.", "No audio captured or recording too short.")
+      )
       return
     }
     if (!asrEngine.isLoaded) {
       _uiState.value = _uiState.value.copy(
-        statusNotice = "ابتدا یک مدل Whisper (GGUF) را وارد کنید تا رونویسی ضبط میکروفون فعال شود."
+        statusNotice = tr(
+          "ابتدا یک مدل Whisper (GGUF) را وارد کنید تا رونویسی ضبط میکروفون فعال شود.",
+          "Load a Whisper GGUF model first to transcribe microphone audio."
+        )
       )
       return
     }
@@ -1972,7 +2248,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         InferenceWakeCoordinator.acquire(
           getApplication(),
           "asr_mic_transcribe",
-          "در حال رونویسی ضبط میکروفون با Whisper…"
+          tr("در حال رونویسی ضبط میکروفون با Whisper…", "Transcribing mic capture with Whisper…"),
+          AppStrings.stop(_uiState.value.appLanguage)
         )
         asrEngine.transcribe(
           samples = samples,
@@ -1989,6 +2266,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun dismissTranscription() {
     _uiState.value = _uiState.value.copy(lastTranscription = null)
+  }
+
+  fun sendTranscriptionToChat(text: String) {
+    val clean = text.trim()
+    if (clean.isEmpty()) return
+    _uiState.update {
+      it.copy(
+        pendingChatDraft = clean,
+        currentScreen = AppScreen.CHAT,
+        statusNotice = if (it.appLanguage == AppLanguage.FA)
+          "متن رونویسی‌شده به کادر گفت‌وگو منتقل شد."
+        else
+          "Transcript placed into chat composer."
+      )
+    }
+  }
+
+  fun consumeChatDraft() {
+    _uiState.update { it.copy(pendingChatDraft = null) }
   }
 
   fun toggleLanguage() {

@@ -1368,6 +1368,11 @@ Java_com_example_core_llm_NativeLlama_nativeRunBenchmark(
   llama_memory_clear(llama_get_memory(g_ctx), true);
   g_prev_valid = false;
 
+  if (g_cancel.load(std::memory_order_relaxed)) {
+    throw_runtime(env, "benchmark cancelled");
+    return nullptr;
+  }
+
   const float prompt_tps = prompt_ms > 0.0
       ? static_cast<float>(prompt_tokens.size() * 1000.0 / prompt_ms)
       : 0.0f;

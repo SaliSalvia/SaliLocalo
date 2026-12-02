@@ -25,17 +25,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.files.AttachedFile
 import com.example.ui.theme.BackgroundPitchBlack
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPink
@@ -46,13 +50,14 @@ import com.example.ui.theme.TextTertiary
 @Composable
 fun ZipViewerDialog(
   zipFile: AttachedFile,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  currentLanguage: AppLanguage = AppLanguage.FA
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
     confirmButton = {
       TextButton(onClick = onDismiss) {
-        Text("بستن", color = NeonPinkPrimary)
+        Text(AppStrings.closeDialogDesc(currentLanguage), color = NeonPinkPrimary)
       }
     },
     title = {
@@ -61,30 +66,42 @@ fun ZipViewerDialog(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
           Icon(
             imageVector = Icons.Default.FolderZip,
             contentDescription = null,
             tint = NeonPinkPrimary,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(22.dp)
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = "کاوشگر فایل زیپ: ${zipFile.fileName}",
+            text = zipFile.fileName,
             color = TextPrimary,
             fontSize = 15.5.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-          Icon(Icons.Default.Close, contentDescription = "بستن", tint = TextSecondary)
+        IconButton(
+          onClick = onDismiss,
+          modifier = Modifier.minimumInteractiveComponentSize()
+        ) {
+          Icon(Icons.Default.Close, contentDescription = AppStrings.closeDialogDesc(currentLanguage), tint = TextSecondary)
         }
       }
     },
     text = {
       Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-          text = "مجموع: ${zipFile.zipEntriesCount} فایل • حجم فشرده: ${zipFile.sizeFormatted}",
+          text = if (currentLanguage == AppLanguage.FA) {
+            "مجموع: ${zipFile.zipEntriesCount} فایل • حجم فشرده: ${zipFile.sizeFormatted}"
+          } else {
+            "Total: ${zipFile.zipEntriesCount} entries • Compressed: ${zipFile.sizeFormatted}"
+          },
           color = TextPink,
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold
@@ -92,11 +109,10 @@ fun ZipViewerDialog(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // File list inside ZIP
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
-            .height(280.dp)
+            .height(260.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(SurfaceCard)
             .border(1.dp, SurfaceCardBorder, RoundedCornerShape(10.dp))
@@ -120,9 +136,10 @@ fun ZipViewerDialog(
               Text(
                 text = entryPath,
                 color = if (isDir) TextPrimary else TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1
+                fontSize = 11.5.sp,
+                fontFamily = SaliMonoFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
             }
           }
@@ -131,7 +148,7 @@ fun ZipViewerDialog(
         if (!zipFile.fullTextSample.isNullOrEmpty()) {
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "پیش‌نمایش متنی فایل‌های سورس داخل آرشیو:",
+            text = if (currentLanguage == AppLanguage.FA) "پیش‌نمایش متنی فایل‌های داخل آرشیو:" else "Source & text preview:",
             color = TextPink,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium
@@ -149,7 +166,7 @@ fun ZipViewerDialog(
               text = zipFile.fullTextSample.take(400),
               color = TextSecondary,
               fontSize = 11.sp,
-              fontFamily = FontFamily.Monospace,
+              fontFamily = SaliMonoFontFamily,
               lineHeight = 16.sp
             )
           }

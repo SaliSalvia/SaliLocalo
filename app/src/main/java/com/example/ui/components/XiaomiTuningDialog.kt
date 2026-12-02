@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,30 +20,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ElectricBolt
-import androidx.compose.material.icons.filled.Launch
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.hardware.HardwareTelemetry
 import com.example.hardware.PerformanceMode
 import com.example.hardware.XiaomiOptimizer
@@ -51,12 +52,12 @@ import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
 import com.example.ui.theme.PerformanceBeastRed
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPink
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.TurboActiveGreen
 
 @Composable
@@ -68,13 +69,17 @@ fun XiaomiTuningDialog(
   isBatteryOptimizationIgnored: Boolean = false,
   kvCacheLabel: String = "Q8_0 + Flash Attention",
   onOpenBatterySettings: () -> Unit = {},
-  onOpenAutostartSettings: () -> Unit = {}
+  onOpenAutostartSettings: () -> Unit = {},
+  currentLanguage: AppLanguage = AppLanguage.FA
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
     confirmButton = {
       TextButton(onClick = onDismiss) {
-        Text("تایید و بازگشت", color = NeonPinkPrimary)
+        Text(
+          text = if (currentLanguage == AppLanguage.FA) "تایید و بازگشت" else "Done",
+          color = NeonPinkPrimary
+        )
       }
     },
     title = {
@@ -83,23 +88,31 @@ fun XiaomiTuningDialog(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
           Icon(
             imageVector = Icons.Default.Speed,
             contentDescription = null,
             tint = HyperOsOrange,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(22.dp)
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = "مرکز شتاب‌دهنده سخت‌افزاری Xiaomi",
+            text = AppStrings.tuningBadgeLabel(currentLanguage),
             color = TextPrimary,
             fontSize = 16.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-          Icon(Icons.Default.Close, contentDescription = "بستن", tint = TextSecondary)
+        IconButton(
+          onClick = onDismiss,
+          modifier = Modifier.minimumInteractiveComponentSize()
+        ) {
+          Icon(Icons.Default.Close, contentDescription = AppStrings.closeDialogDesc(currentLanguage), tint = TextSecondary)
         }
       }
     },
@@ -109,92 +122,78 @@ fun XiaomiTuningDialog(
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
       ) {
-        // Target Chipset Card (Redmi Note 14 Pro / HyperOS Engine)
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, HyperOsOrange.copy(alpha = 0.5f)),
-          shape = RoundedCornerShape(12.dp)
+        StudioCard(
+          borderColor = HyperOsOrange.copy(alpha = 0.45f),
+          contentPadding = 12.dp
         ) {
-          Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text(
-                text = telemetry?.brandName ?: "Xiaomi",
-                color = HyperOsOrange,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
-              )
-              Box(
-                modifier = Modifier
-                  .clip(RoundedCornerShape(6.dp))
-                  .background(HyperOsOrange.copy(alpha = 0.15f))
-                  .padding(horizontal = 6.dp, vertical = 2.dp)
-              ) {
-                Text(
-                  text = telemetry?.hyperOsVersion ?: "نسخهٔ سیستم نامشخص",
-                  color = HyperOsOrange,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.SemiBold
-                )
-              }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
             Text(
-              text = telemetry?.deviceModel ?: "Android device",
-              color = TextPrimary,
-              fontSize = 14.5.sp,
+              text = telemetry?.brandName ?: "Xiaomi",
+              color = HyperOsOrange,
+              fontSize = 13.sp,
               fontWeight = FontWeight.Bold
             )
-            Text(
-              text = XiaomiOptimizer.getChipsetRecommendation(),
-              color = TextSecondary,
-              fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = "کش KV فعال: $kvCacheLabel • باتری HyperOS: ${if (isBatteryOptimizationIgnored) "بدون محدودیت ✓" else "محدود ⚠️"}",
-              color = if (isBatteryOptimizationIgnored) TurboActiveGreen else HyperOsOrange,
-              fontSize = 10.5.sp,
-              fontWeight = FontWeight.SemiBold
+            StudioPillBadge(
+              text = telemetry?.hyperOsVersion ?: "HyperOS",
+              accent = HyperOsOrange,
+              monospace = true
             )
           }
+
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = telemetry?.deviceModel ?: "Android device",
+            color = TextPrimary,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Bold
+          )
+          Text(
+            text = XiaomiOptimizer.getChipsetRecommendation(),
+            color = TextSecondary,
+            fontSize = 11.sp,
+            lineHeight = 16.sp
+          )
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = if (currentLanguage == AppLanguage.FA) {
+              "کش KV: $kvCacheLabel • باتری HyperOS: ${if (isBatteryOptimizationIgnored) "بدون محدودیت ✓" else "محدود ⚠️"}"
+            } else {
+              "KV Cache: $kvCacheLabel • Battery: ${if (isBatteryOptimizationIgnored) "Unrestricted ✓" else "Restricted ⚠️"}"
+            },
+            color = if (isBatteryOptimizationIgnored) TurboActiveGreen else HyperOsOrange,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = SaliMonoFontFamily
+          )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Hardware Gauges (RAM, CPU, Battery)
-        Text(
-          text = "پایش سخت‌افزار در زمان واقعی (Telemetry):",
-          color = TextPink,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // RAM Bar
         if (telemetry != null) {
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .clip(RoundedCornerShape(10.dp))
+              .clip(RoundedCornerShape(12.dp))
               .background(SurfaceCard)
+              .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
               .padding(10.dp)
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("حافظه RAM آزاد:", color = TextSecondary, fontSize = 11.5.sp)
+              Text(AppStrings.freeRamShort(currentLanguage), color = TextSecondary, fontSize = 11.5.sp)
               Text(
-                "${telemetry.availRamGb} GB از ${telemetry.totalRamGb} GB (${telemetry.ramUsagePercent}% در حال استفاده)",
+                text = "${telemetry.availRamGb} / ${telemetry.totalRamGb} GB (${telemetry.ramUsagePercent}%)",
                 color = if (telemetry.ramUsagePercent > 80) PerformanceBeastRed else TurboActiveGreen,
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = SaliMonoFontFamily,
+                style = TextStyle(fontFeatureSettings = "tnum")
               )
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -211,71 +210,33 @@ fun XiaomiTuningDialog(
 
           Spacer(modifier = Modifier.height(8.dp))
 
-          // CPU & Thermals Row
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            // CPU cores box
-            Column(
-              modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceCard)
-                .padding(10.dp)
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Memory, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("هسته‌های ARM64", color = TextSecondary, fontSize = 11.sp)
-              }
-              Spacer(modifier = Modifier.height(4.dp))
-              Text("${telemetry.cpuCores} هسته", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-              Text(
-                if (telemetry.performanceCores > 0 && telemetry.efficiencyCores > 0) {
-                  "${telemetry.performanceCores} هستهٔ پرقدرت + ${telemetry.efficiencyCores} کم‌مصرف (تخمین از فرکانس sysfs)"
-                } else {
-                  "ترکیب هسته‌ها از رابط عمومی قابل‌تشخیص نیست"
-                },
-                color = TextTertiary,
-                fontSize = 10.sp
-              )
-            }
-
-            // Temperature box
-            Column(
-              modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceCard)
-                .padding(10.dp)
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Thermostat, contentDescription = null, tint = TurboActiveGreen, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("دمای باتری", color = TextSecondary, fontSize = 11.sp)
-              }
-              Spacer(modifier = Modifier.height(4.dp))
-              Text(
-                telemetry.batteryTempCelsius?.let { "$it °C" } ?: "نامشخص",
-                color = TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
-              )
-              Text(
-                "شارژ: ${telemetry.batteryLevel.takeIf { it >= 0 }?.let { "$it%" } ?: "نامشخص"}",
-                color = TextTertiary,
-                fontSize = 10.sp
-              )
-            }
+            StudioStatTile(
+              label = AppStrings.sustainedCpu(currentLanguage),
+              value = "${telemetry.cpuCores} cores",
+              accent = NeonPinkLight,
+              subValue = if (telemetry.performanceCores > 0 && telemetry.efficiencyCores > 0) {
+                "${telemetry.performanceCores}P + ${telemetry.efficiencyCores}E"
+              } else null,
+              modifier = Modifier.weight(1f)
+            )
+            StudioStatTile(
+              label = AppStrings.thermalTemp(currentLanguage),
+              value = telemetry.batteryTempCelsius?.let { "$it °C" } ?: "—",
+              accent = TurboActiveGreen,
+              subValue = telemetry.batteryLevel.takeIf { it >= 0 }?.let { "Bat: $it%" },
+              modifier = Modifier.weight(1f)
+            )
           }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Performance Mode Selector
         Text(
-          text = "انتخاب پروفایل پردازشی موتور استنتاج:",
+          text = if (currentLanguage == AppLanguage.FA) "پروفایل پردازشی:" else "Inference Profile:",
           color = TextPink,
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold
@@ -294,6 +255,7 @@ fun XiaomiTuningDialog(
             modifier = Modifier
               .fillMaxWidth()
               .padding(vertical = 4.dp)
+              .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(if (isSelected) NeonPinkContainer else SurfaceCard)
               .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(10.dp))
@@ -304,20 +266,20 @@ fun XiaomiTuningDialog(
           ) {
             Box(
               modifier = Modifier
-                .size(12.dp)
+                .size(10.dp)
                 .clip(CircleShape)
                 .background(modeColor)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = mode.title,
+                text = AppStrings.performanceModeTitle(mode, currentLanguage),
                 color = if (isSelected) NeonPinkLight else TextPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
               )
               Text(
-                text = mode.description,
+                text = AppStrings.performanceModeDesc(mode, currentLanguage),
                 color = TextSecondary,
                 fontSize = 10.5.sp,
                 lineHeight = 15.sp
@@ -337,29 +299,29 @@ fun XiaomiTuningDialog(
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
               .weight(1f)
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("dialog_hyperos_battery_button")
           ) {
-            Icon(Icons.Default.Launch, contentDescription = null, tint = HyperOsOrange, modifier = Modifier.size(14.dp))
+            Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = null, tint = HyperOsOrange, modifier = Modifier.size(14.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("باتری HyperOS", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
+            Text(AppStrings.openBatterySettingsBtn(currentLanguage), color = TextPrimary, fontSize = 10.5.sp, maxLines = 1)
           }
           OutlinedButton(
             onClick = onOpenAutostartSettings,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
               .weight(1f)
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("dialog_hyperos_autostart_button")
           ) {
-            Icon(Icons.Default.Launch, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(14.dp))
+            Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(14.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Autostart", color = TextPrimary, fontSize = 11.sp, maxLines = 1)
+            Text(AppStrings.openAutostartBtn(currentLanguage), color = TextPrimary, fontSize = 10.5.sp, maxLines = 1)
           }
         }
       }
     },
     containerColor = BackgroundPitchBlack,
-    shape = RoundedCornerShape(16.dp)
+    shape = RoundedCornerShape(18.dp)
   )
 }

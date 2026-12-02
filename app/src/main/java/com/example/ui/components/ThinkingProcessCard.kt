@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,19 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
 import com.example.ui.theme.ReasoningBorder
 import com.example.ui.theme.ReasoningBoxBg
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import java.util.Locale
 
 @Composable
 fun ThinkingProcessCard(
@@ -63,16 +67,13 @@ fun ThinkingProcessCard(
   isStreaming: Boolean,
   durationMs: Long,
   tokensPerSec: Float,
+  currentLanguage: AppLanguage = AppLanguage.FA,
   modifier: Modifier = Modifier
 ) {
   var isExpanded by remember(isStreaming) {
-    // Keep expanded while streaming, collapse or user controllable when finished
     mutableStateOf(isStreaming)
   }
 
-  // Only animate while a model is actually thinking. Historical reasoning cards
-  // used to keep an infinite 800 ms animation alive off-screen, wasting frames
-  // and battery for every old message in the list.
   val pulseAlpha = if (isStreaming) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val animatedAlpha by infiniteTransition.animateFloat(
@@ -89,8 +90,6 @@ fun ThinkingProcessCard(
     1f
   }
 
-  // Streamed reasoning recomposes this card ~16 times per second; the formatted
-  // label only changes when the measured duration does.
   val durationSeconds = remember(durationMs) {
     String.format(Locale.US, "%.1f", durationMs / 1000f)
   }
@@ -100,29 +99,33 @@ fun ThinkingProcessCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
       .background(ReasoningBoxBg)
-      .border(1.dp, if (isStreaming) NeonPinkPrimary.copy(alpha = 0.5f) else ReasoningBorder, RoundedCornerShape(14.dp))
-      .padding(12.dp)
+      .border(1.dp, if (isStreaming) NeonPinkPrimary.copy(alpha = 0.55f) else ReasoningBorder, RoundedCornerShape(14.dp))
+      .padding(horizontal = 12.dp, vertical = 6.dp)
   ) {
-    // Header Row
+    // Accessible >= 48dp header row
     Row(
       modifier = Modifier
         .fillMaxWidth()
+        .heightIn(min = 48.dp)
         .clickable { isExpanded = !isExpanded }
         .testTag("toggle_thinking_button"),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
         Box(
           modifier = Modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(NeonPinkPrimary.copy(alpha = 0.15f)),
           contentAlignment = Alignment.Center
         ) {
           Icon(
             imageVector = if (isStreaming) Icons.Default.AutoAwesome else Icons.Default.Psychology,
-            contentDescription = "فرآیند تفکر",
+            contentDescription = AppStrings.modelThinkingProcess(currentLanguage),
             tint = NeonPinkPrimary,
             modifier = Modifier
               .size(16.dp)
@@ -134,16 +137,23 @@ fun ThinkingProcessCard(
 
         Column {
           Text(
-            text = if (isStreaming) "در حال تفکر عمیق (Deep Thinking)..." else "فکر کرد به مدت $durationSeconds ثانیه",
-            color = if (isStreaming) NeonPinkLight else TextSecondary,
-            fontSize = 13.sp,
+            text = if (isStreaming) {
+              AppStrings.thinking(currentLanguage)
+            } else {
+              AppStrings.thinkingDuration(currentLanguage, durationSeconds)
+            },
+            color = if (isStreaming) NeonPinkLight else TextPrimary,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold
           )
           if (tokensPerSec > 0f) {
+            val formattedTps = String.format(Locale.US, "%.1f", tokensPerSec)
             Text(
-              text = "سرعت استنتاج: ${tokensPerSec} توکن/ثانیه ⚡",
+              text = AppStrings.tokensPerSec(currentLanguage, formattedTps),
               color = TextTertiary,
-              fontSize = 11.sp
+              fontSize = 10.5.sp,
+              fontFamily = SaliMonoFontFamily,
+              style = TextStyle(fontFeatureSettings = "tnum")
             )
           }
         }
@@ -151,13 +161,16 @@ fun ThinkingProcessCard(
 
       Icon(
         imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-        contentDescription = if (isExpanded) "بستن تفکر" else "مشاهده تفکر",
+        contentDescription = if (isExpanded) {
+          AppStrings.clickToCollapseThinking(currentLanguage)
+        } else {
+          AppStrings.clickToExpandThinking(currentLanguage)
+        },
         tint = TextSecondary,
         modifier = Modifier.size(20.dp)
       )
     }
 
-    // Expandable content
     AnimatedVisibility(
       visible = isExpanded,
       enter = expandVertically() + fadeIn(),
@@ -166,7 +179,7 @@ fun ThinkingProcessCard(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(top = 10.dp)
+          .padding(bottom = 6.dp)
       ) {
         Box(
           modifier = Modifier
@@ -174,13 +187,15 @@ fun ThinkingProcessCard(
             .height(1.dp)
             .background(SurfaceCardBorder)
         )
-        Spacer(modifier = Modifier.size(8.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
-          text = thinkingText.ifEmpty { "در حال جمع‌بندی استدلال‌ها..." },
+          text = thinkingText.ifEmpty {
+            if (currentLanguage == AppLanguage.FA) "در حال جمع‌بندی استدلال‌ها..." else "Synthesizing reasoning steps..."
+          },
           color = TextSecondary,
-          fontSize = 12.5.sp,
-          lineHeight = 20.sp,
-          fontFamily = FontFamily.Monospace,
+          fontSize = 12.sp,
+          lineHeight = 19.sp,
+          fontFamily = SaliMonoFontFamily,
           modifier = Modifier.padding(horizontal = 4.dp)
         )
       }

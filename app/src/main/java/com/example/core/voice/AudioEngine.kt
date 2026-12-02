@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.example.core.localization.AppLanguage
 import java.util.Locale
 
 /**
@@ -21,6 +22,7 @@ import java.util.Locale
 class AudioEngine(private val context: Context) : TtsEngine {
   private var tts: TextToSpeech? = null
   private var isTtsInitialized = false
+  private var preferredLanguage: AppLanguage = AppLanguage.FA
   private var pendingOnFinished: (() -> Unit)? = null
   private var lastChunkId: String? = null
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -28,8 +30,8 @@ class AudioEngine(private val context: Context) : TtsEngine {
   init {
     tts = TextToSpeech(context) { status ->
       if (status == TextToSpeech.SUCCESS) {
-        tts?.language = Locale.forLanguageTag("fa")
         isTtsInitialized = true
+        applyPreferredLanguage(preferredLanguage)
       }
     }
     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -50,6 +52,31 @@ class AudioEngine(private val context: Context) : TtsEngine {
         notifyFinished()
       }
     })
+  }
+
+  fun setPreferredLanguage(language: AppLanguage) {
+    preferredLanguage = language
+    if (isTtsInitialized) {
+      applyPreferredLanguage(language)
+    }
+  }
+
+  private fun applyPreferredLanguage(language: AppLanguage) {
+    val engine = tts ?: return
+    val target = if (language == AppLanguage.EN) Locale.US else Locale.forLanguageTag("fa")
+    val availability = runCatching { engine.isLanguageAvailable(target) }
+      .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
+    if (availability >= TextToSpeech.LANG_AVAILABLE) {
+      engine.language = target
+    } else {
+      val englishAvailability = runCatching { engine.isLanguageAvailable(Locale.US) }
+        .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
+      if (englishAvailability >= TextToSpeech.LANG_AVAILABLE) {
+        engine.language = Locale.US
+      } else {
+        engine.language = Locale.getDefault()
+      }
+    }
   }
 
   override fun speak(text: String, onFinished: (() -> Unit)?) {
@@ -88,6 +115,19 @@ class AudioEngine(private val context: Context) : TtsEngine {
   /** Compatibility aliases so existing call sites keep working. */
   fun speakText(text: String, onFinished: (() -> Unit)? = null) = speak(text, onFinished)
   fun stopSpeech() = stop()
+
+  /** Releases TextToSpeech bindings cleanly when ViewModel is cleared. */
+  fun shutdown() {
+    mainHandler.removeCallbacksAndMessages(null)
+    pendingOnFinished = null
+    lastChunkId = null
+    isTtsInitialized = false
+    runCatching {
+      tts?.stop()
+      tts?.shutdown()
+    }
+    tts = null
+  }
 
   /** Runs the stored completion once on the main thread; later calls are no-ops. */
   private fun notifyFinished() {

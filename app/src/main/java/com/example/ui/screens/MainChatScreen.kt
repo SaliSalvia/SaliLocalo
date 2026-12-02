@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
-import android.widget.Toast
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,9 +23,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,48 +36,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
-import androidx.compose.material.icons.filled.AirplanemodeActive
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,10 +82,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -114,11 +114,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.files.AttachedFile
+import androidx.core.content.ContextCompat
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.hardware.PerformanceMode
 import com.example.ui.components.AttachedFileChip
+import com.example.ui.components.MarkdownContent
 import com.example.ui.components.MessageBubble
 import com.example.ui.components.ModelManagerDialog
+import com.example.ui.components.StudioPillBadge
 import com.example.ui.components.ThinkingProcessCard
 import com.example.ui.components.XiaomiTuningDialog
 import com.example.ui.components.ZipViewerDialog
@@ -126,13 +130,17 @@ import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentPurple
 import com.example.ui.theme.BackgroundPitchBlack
+import com.example.ui.theme.BrandAccentBrush
+import com.example.ui.theme.CanvasAmbientGradient
 import com.example.ui.theme.HyperOsOrange
 import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
 import com.example.ui.theme.PerformanceBeastRed
-import com.example.ui.theme.ReasoningBorder
+import com.example.ui.theme.SaliBrandFontFamily
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceCardAlt
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.SurfaceObsidian
 import com.example.ui.theme.SurfaceObsidianElevated
@@ -141,23 +149,23 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.TurboActiveGreen
-import com.example.core.localization.AppLanguage
-import com.example.core.localization.AppStrings
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainChatScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsState()
+  val lang = uiState.appLanguage
+  val isFa = lang == AppLanguage.FA
   val coroutineScope = rememberCoroutineScope()
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val listState = rememberLazyListState()
@@ -169,6 +177,42 @@ fun MainChatScreen(
   var ggufTargetSlot by remember { mutableStateOf("TEXT") }
   var searchQuery by remember { mutableStateOf("") }
   var showChatSearch by remember { mutableStateOf(false) }
+  var notificationPromptAttempted by remember { mutableStateOf(false) }
+
+  // Request Android 13+ notification permission gracefully so long foreground inference
+  // shows a status notification with a one-tap Stop action (never blocks inference if denied).
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { _ ->
+    notificationPromptAttempted = true
+  }
+
+  val submitMessage: () -> Unit = {
+    val canSend = inputText.isNotBlank() || uiState.attachedFiles.isNotEmpty()
+    if (canSend) {
+      if (!notificationPromptAttempted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+          notificationPromptAttempted = true
+          notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+      }
+      viewModel.sendMessage(inputText)
+      inputText = ""
+    }
+  }
+
+  // Consume drafts forwarded from Voice Hub ("Send to Chat")
+  LaunchedEffect(uiState.pendingChatDraft) {
+    val draft = uiState.pendingChatDraft
+    if (!draft.isNullOrBlank()) {
+      inputText = if (inputText.isBlank()) draft else "$inputText\n$draft"
+      viewModel.consumeChatDraft()
+    }
+  }
 
   // File pickers using Storage Access Framework (SAF)
   val filePicker = rememberLauncherForActivityResult(
@@ -184,8 +228,6 @@ fun MainChatScreen(
       if (ggufTargetSlot == "IMAGE") {
         viewModel.rejectImageModelImport()
       } else {
-        // Same import path as the Models tab: registers the real file name/size,
-        // rejects unsupported formats, and reports loaded only after llama.cpp succeeds.
         viewModel.attachFileUri(it)
       }
     }
@@ -201,9 +243,6 @@ fun MainChatScreen(
     viewModel.switchScreen(AppScreen.CHAT)
   }
 
-  // Follow new messages only when the user is already reading the bottom.
-  // This effect no longer depends on token text, so the screen is not invalidated
-  // for every streamed batch while the user scrolls through older answers.
   val isNearBottom = {
     val info = listState.layoutInfo
     val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -218,7 +257,6 @@ fun MainChatScreen(
     }
   }
 
-  // Coalesce live-token scrolls into at most one reposition per ~70 ms.
   LaunchedEffect(uiState.currentScreen) {
     if (uiState.currentScreen != AppScreen.CHAT) return@LaunchedEffect
     viewModel.liveStream
@@ -241,7 +279,6 @@ fun MainChatScreen(
     }
   }
 
-  // Status snackbar
   LaunchedEffect(uiState.statusNotice) {
     uiState.statusNotice?.let { notice ->
       snackbarHostState.showSnackbar(notice)
@@ -271,9 +308,9 @@ fun MainChatScreen(
           ) {
             Box(
               modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .clip(CircleShape)
-                .background(NeonPinkPrimary),
+                .background(BrandAccentBrush),
               contentAlignment = Alignment.Center
             ) {
               Icon(
@@ -286,22 +323,23 @@ fun MainChatScreen(
             Spacer(modifier = Modifier.width(10.dp))
             Column {
               Text(
-                text = AppStrings.appTitle(uiState.appLanguage),
+                text = AppStrings.appTitle(lang),
                 color = TextPrimary,
                 fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                fontFamily = SaliBrandFontFamily
               )
               Text(
-                text = AppStrings.drawerHeaderSubtitle(uiState.appLanguage),
+                text = AppStrings.drawerHeaderSubtitle(lang),
                 color = NeonPinkLight,
-                fontSize = 11.5.sp
+                fontSize = 11.sp
               )
             }
           }
 
           Spacer(modifier = Modifier.height(16.dp))
 
-          // New Chat Button — the single high-contrast action in the drawer.
+          // New Chat CTA
           Surface(
             onClick = {
               viewModel.createNewSession()
@@ -312,6 +350,7 @@ fun MainChatScreen(
             color = NeonPinkPrimary,
             modifier = Modifier
               .fillMaxWidth()
+              .heightIn(min = 48.dp)
               .testTag("new_chat_button")
           ) {
             Row(
@@ -321,7 +360,7 @@ fun MainChatScreen(
               Icon(Icons.Default.AddComment, contentDescription = null, tint = BackgroundPitchBlack, modifier = Modifier.size(19.dp))
               Spacer(modifier = Modifier.width(10.dp))
               Text(
-                AppStrings.newChat(uiState.appLanguage),
+                text = AppStrings.newChat(lang),
                 color = BackgroundPitchBlack,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold
@@ -331,23 +370,25 @@ fun MainChatScreen(
 
           Spacer(modifier = Modifier.height(10.dp))
 
-          // Secondary controls moved out of the crowded top bar.
+          // Quick drawer pills: Turbo & Language
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             Surface(
               onClick = { viewModel.toggleXiaomiTuning(true) },
-              shape = RoundedCornerShape(11.dp),
+              shape = RoundedCornerShape(12.dp),
               color = SurfaceCard,
-              border = androidx.compose.foundation.BorderStroke(1.dp, HyperOsOrange.copy(alpha = 0.35f)),
+              border = BorderStroke(1.dp, HyperOsOrange.copy(alpha = 0.4f)),
               modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .testTag("xiaomi_turbo_pill")
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
               ) {
                 Box(
                   modifier = Modifier
@@ -364,49 +405,57 @@ fun MainChatScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(Icons.Default.Speed, contentDescription = null, tint = HyperOsOrange, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Turbo", color = HyperOsOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(
+                  text = if (isFa) "توربو" else "Turbo",
+                  color = HyperOsOrange,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Bold
+                )
               }
             }
 
             Surface(
               onClick = { viewModel.toggleLanguage() },
-              shape = RoundedCornerShape(11.dp),
+              shape = RoundedCornerShape(12.dp),
               color = SurfaceCard,
-              border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.3f)),
+              border = BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.35f)),
               modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .testTag("language_toggle_pill")
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
               ) {
                 Text(
-                  text = if (uiState.appLanguage == AppLanguage.FA) "🇮🇷" else "🇬🇧",
-                  fontSize = 13.sp
+                  text = if (isFa) "🇮🇷" else "🇬🇧",
+                  fontSize = 14.sp
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                  text = if (uiState.appLanguage == AppLanguage.FA) "فارسی" else "English",
+                  text = if (isFa) "فارسی" else "English",
                   color = NeonPinkLight,
-                  fontSize = 11.sp,
+                  fontSize = 11.5.sp,
                   fontWeight = FontWeight.Bold
                 )
               }
             }
           }
 
-          Spacer(modifier = Modifier.height(18.dp))
+          Spacer(modifier = Modifier.height(16.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Text(AppStrings.recentSessions(uiState.appLanguage), color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(AppStrings.recentSessions(lang), color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Text(
               text = "${uiState.sessions.size}",
               color = TextTertiary,
-              fontSize = 10.5.sp
+              fontSize = 10.5.sp,
+              fontFamily = SaliMonoFontFamily
             )
           }
           Spacer(modifier = Modifier.height(8.dp))
@@ -419,15 +468,16 @@ fun MainChatScreen(
                 modifier = Modifier
                   .fillMaxWidth()
                   .padding(vertical = 3.dp)
-                  .clip(RoundedCornerShape(10.dp))
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(11.dp))
                   .background(if (isSelected) SurfaceCard else Color.Transparent)
-                  .border(1.dp, if (isSelected) NeonPinkPrimary else Color.Transparent, RoundedCornerShape(10.dp))
+                  .border(1.dp, if (isSelected) NeonPinkPrimary else Color.Transparent, RoundedCornerShape(11.dp))
                   .clickable {
                     viewModel.selectSession(session)
                     viewModel.switchScreen(AppScreen.CHAT)
                     coroutineScope.launch { drawerState.close() }
                   }
-                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                  .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
               ) {
@@ -443,13 +493,13 @@ fun MainChatScreen(
                 if (uiState.sessions.size > 1) {
                   IconButton(
                     onClick = { viewModel.deleteSession(session.id) },
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                   ) {
                     Icon(
                       Icons.Default.Delete,
-                      contentDescription = "حذف گفت‌وگو",
+                      contentDescription = if (isFa) "حذف گفت‌وگو" else "Delete chat session",
                       tint = TextTertiary,
-                      modifier = Modifier.size(14.dp)
+                      modifier = Modifier.size(16.dp)
                     )
                   }
                 }
@@ -465,6 +515,7 @@ fun MainChatScreen(
               .fillMaxWidth()
               .clip(RoundedCornerShape(12.dp))
               .background(SurfaceCard)
+              .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
               .padding(12.dp)
           ) {
             Column {
@@ -474,15 +525,20 @@ fun MainChatScreen(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
-                  text = uiState.deviceProfile?.deviceModel ?: "Android device",
+                  text = uiState.deviceProfile?.deviceModel ?: if (isFa) "دستگاه اندروید" else "Android device",
                   color = HyperOsOrange,
                   fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                  text = uiState.deviceProfile?.androidVersion ?: "Android version unknown",
+                  text = uiState.deviceProfile?.androidVersion ?: if (isFa) "نامشخص" else "Unknown",
                   color = TextTertiary,
-                  fontSize = 10.5.sp
+                  fontSize = 10.sp,
+                  fontFamily = SaliMonoFontFamily
                 )
               }
               Spacer(modifier = Modifier.height(6.dp))
@@ -499,20 +555,25 @@ fun MainChatScreen(
                   color = if (usedRam / totalRam > 0.85f) PerformanceBeastRed else NeonPinkPrimary,
                   trackColor = SurfaceObsidianElevated
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(6.dp))
               }
 
               Text(
-                text = uiState.deviceProfile?.let { "RAM آزاد: ${it.availRamGb} GB / ${it.totalRamGb} GB" } ?: "RAM: در حال سنجش",
+                text = uiState.deviceProfile?.let {
+                  if (isFa) "RAM آزاد: ${it.availRamGb} / ${it.totalRamGb} GB"
+                  else "Free RAM: ${it.availRamGb} / ${it.totalRamGb} GB"
+                } ?: if (isFa) "RAM: در حال سنجش…" else "RAM: Measuring…",
                 color = TextSecondary,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                fontFamily = SaliMonoFontFamily
               )
               Spacer(modifier = Modifier.height(2.dp))
               Text(
-                text = "SoC: ${uiState.deviceProfile?.socName ?: "نامشخص"}",
+                text = "SoC: ${uiState.deviceProfile?.socName ?: if (isFa) "نامشخص" else "Unknown"}",
                 color = NeonPinkPrimary,
                 fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = SaliMonoFontFamily
               )
             }
           }
@@ -524,34 +585,48 @@ fun MainChatScreen(
       modifier = modifier
         .fillMaxSize()
         .background(BackgroundPitchBlack),
-      snackbarHost = { SnackbarHost(snackbarHostState) },
+      snackbarHost = {
+        SnackbarHost(hostState = snackbarHostState) { data ->
+          Snackbar(
+            snackbarData = data,
+            containerColor = SurfaceCardAlt,
+            contentColor = TextPrimary,
+            actionColor = NeonPinkPrimary,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.border(
+              1.dp,
+              NeonPinkPrimary.copy(alpha = 0.45f),
+              RoundedCornerShape(14.dp)
+            )
+          )
+        }
+      },
       topBar = {
-        // Universal AI Hub Top Bar & Navigation Bar
         Column(
           modifier = Modifier
             .fillMaxWidth()
             .background(SurfaceObsidian)
             .statusBarsPadding()
         ) {
-          // Top Bar: identity, the active model and one primary action.
+          // Top Bar: menu drawer, brand mark, active model selector, search/export, new chat
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
+              .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
           ) {
             IconButton(
               onClick = { coroutineScope.launch { drawerState.open() } },
               modifier = Modifier
-                .size(40.dp)
+                .minimumInteractiveComponentSize()
                 .testTag("drawer_menu_button")
             ) {
               Icon(
                 Icons.Default.Menu,
-                contentDescription = "منو",
+                contentDescription = AppStrings.openDrawerDesc(lang),
                 tint = TextSecondary,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(22.dp)
               )
             }
 
@@ -560,7 +635,7 @@ fun MainChatScreen(
                 modifier = Modifier
                   .size(30.dp)
                   .clip(RoundedCornerShape(9.dp))
-                  .background(Brush.linearGradient(listOf(NeonPinkPrimary, AccentPurple))),
+                  .background(BrandAccentBrush),
                 contentAlignment = Alignment.Center
               ) {
                 Icon(
@@ -573,29 +648,33 @@ fun MainChatScreen(
               Spacer(modifier = Modifier.width(7.dp))
               Column {
                 Text(
-                  text = "Sali-Localo",
+                  text = AppStrings.appTitle(lang),
                   color = TextPrimary,
                   fontSize = 14.sp,
                   fontWeight = FontWeight.Bold,
+                  fontFamily = SaliBrandFontFamily,
                   letterSpacing = 0.2.sp
                 )
                 Text(
-                  text = if (uiState.appLanguage == AppLanguage.FA) "هوش مصنوعی آفلاین" else "Offline AI",
+                  text = if (isFa) "هوش مصنوعی آفلاین" else "Offline AI",
                   color = TextTertiary,
                   fontSize = 9.5.sp
                 )
               }
             }
 
-            // Active model selector (fills remaining width, never overflows).
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Active model selector pill (>= 48dp touch height)
             Row(
               modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(SurfaceObsidianElevated)
                 .border(
                   1.dp,
-                  if (uiState.textSlotModel.isLoaded) NeonPinkPrimary.copy(alpha = 0.35f) else SurfaceCardBorder,
+                  if (uiState.textSlotModel.isLoaded) NeonPinkPrimary.copy(alpha = 0.38f) else SurfaceCardBorder,
                   RoundedCornerShape(14.dp)
                 )
                 .clickable { viewModel.toggleModelManager(true) }
@@ -612,7 +691,11 @@ fun MainChatScreen(
               Spacer(modifier = Modifier.width(7.dp))
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = uiState.textSlotModel.modelName.take(20),
+                  text = if (uiState.textSlotModel.isLoaded) {
+                    uiState.textSlotModel.modelName.take(22)
+                  } else {
+                    AppStrings.noModelLoadedBadge(lang)
+                  },
                   color = TextPrimary,
                   fontSize = 11.5.sp,
                   fontWeight = FontWeight.SemiBold,
@@ -623,11 +706,13 @@ fun MainChatScreen(
                   text = if (uiState.textSlotModel.isLoaded) {
                     "${uiState.textSlotModel.quantization} • ${uiState.textSlotModel.contextLength} ctx"
                   } else {
-                    "برای شروع لمس کنید"
+                    if (isFa) "برای انتخاب لمس کنید" else "Tap to choose model"
                   },
                   color = if (uiState.textSlotModel.isLoaded) NeonPinkLight else TextTertiary,
                   fontSize = 9.5.sp,
-                  maxLines = 1
+                  fontFamily = if (uiState.textSlotModel.isLoaded) SaliMonoFontFamily else null,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
                 )
               }
               Icon(
@@ -639,25 +724,23 @@ fun MainChatScreen(
             }
 
             if (uiState.currentScreen == AppScreen.CHAT) {
-              // Search inside the current conversation transcript.
               IconButton(
                 onClick = {
                   showChatSearch = !showChatSearch
                   if (!showChatSearch) searchQuery = ""
                 },
                 modifier = Modifier
-                  .size(40.dp)
+                  .minimumInteractiveComponentSize()
                   .testTag("chat_search_toggle_button")
               ) {
                 Icon(
                   Icons.Default.Search,
-                  contentDescription = "جست‌وجو در گفت‌وگو",
+                  contentDescription = if (isFa) "جست‌وجو در گفت‌وگو" else "Search conversation",
                   tint = if (showChatSearch) NeonPinkPrimary else TextSecondary,
-                  modifier = Modifier.size(19.dp)
+                  modifier = Modifier.size(20.dp)
                 )
               }
 
-              // Export the whole transcript as Markdown via the Android share sheet.
               IconButton(
                 onClick = {
                   val markdown = viewModel.exportSessionAsMarkdown()
@@ -666,44 +749,51 @@ fun MainChatScreen(
                     putExtra(Intent.EXTRA_TEXT, markdown)
                     type = "text/markdown"
                   }
-                  context.startActivity(Intent.createChooser(sendIntent, "خروجی گفت‌وگو (Markdown)"))
+                  context.startActivity(
+                    Intent.createChooser(sendIntent, AppStrings.exportMarkdown(lang))
+                  )
                 },
                 modifier = Modifier
-                  .size(40.dp)
+                  .minimumInteractiveComponentSize()
                   .testTag("export_session_button")
               ) {
                 Icon(
                   Icons.Default.Share,
-                  contentDescription = "خروجی گفت‌وگو",
+                  contentDescription = AppStrings.exportMarkdown(lang),
                   tint = TextSecondary,
-                  modifier = Modifier.size(19.dp)
+                  modifier = Modifier.size(20.dp)
                 )
               }
             }
 
-            // One-tap new conversation keeps the top bar calm.
             IconButton(
               onClick = {
                 viewModel.createNewSession()
                 viewModel.switchScreen(AppScreen.CHAT)
               },
               modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(NeonPinkContainer)
-                .border(1.dp, NeonPinkPrimary.copy(alpha = 0.35f), CircleShape)
+                .minimumInteractiveComponentSize()
                 .testTag("top_new_chat_button")
             ) {
-              Icon(
-                Icons.Default.AddComment,
-                contentDescription = "گفت‌وگوی جدید",
-                tint = NeonPinkPrimary,
-                modifier = Modifier.size(19.dp)
-              )
+              Box(
+                modifier = Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(NeonPinkContainer)
+                  .border(1.dp, NeonPinkPrimary.copy(alpha = 0.4f), CircleShape),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  Icons.Default.AddComment,
+                  contentDescription = AppStrings.newChat(lang),
+                  tint = NeonPinkPrimary,
+                  modifier = Modifier.size(18.dp)
+                )
+              }
             }
           }
 
-          // Top Hub Navigation Tabs
+          // Top Hub Navigation Tabs (>= 48dp accessible touch height on row items)
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -712,13 +802,13 @@ fun MainChatScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
           ) {
             val tabs = listOf(
-              Pair(AppScreen.CHAT, AppStrings.tabChat(uiState.appLanguage)),
-              Pair(AppScreen.MODELS, AppStrings.tabModels(uiState.appLanguage)),
-              Pair(AppScreen.FILES, AppStrings.tabFiles(uiState.appLanguage)),
-              Pair(AppScreen.IMAGE, AppStrings.tabImage(uiState.appLanguage)),
-              Pair(AppScreen.VOICE, AppStrings.tabVoice(uiState.appLanguage)),
-              Pair(AppScreen.PERFORMANCE, AppStrings.tabPerformance(uiState.appLanguage)),
-              Pair(AppScreen.SETTINGS, AppStrings.tabSettings(uiState.appLanguage))
+              Pair(AppScreen.CHAT, AppStrings.tabChat(lang)),
+              Pair(AppScreen.MODELS, AppStrings.tabModels(lang)),
+              Pair(AppScreen.FILES, AppStrings.tabFiles(lang)),
+              Pair(AppScreen.IMAGE, AppStrings.tabImage(lang)),
+              Pair(AppScreen.VOICE, AppStrings.tabVoice(lang)),
+              Pair(AppScreen.PERFORMANCE, AppStrings.tabPerformance(lang)),
+              Pair(AppScreen.SETTINGS, AppStrings.tabSettings(lang))
             )
 
             tabs.forEach { (screen, label) ->
@@ -735,6 +825,7 @@ fun MainChatScreen(
               )
               Row(
                 modifier = Modifier
+                  .heightIn(min = 44.dp)
                   .clip(RoundedCornerShape(12.dp))
                   .background(background)
                   .border(
@@ -743,7 +834,7 @@ fun MainChatScreen(
                     RoundedCornerShape(12.dp)
                   )
                   .clickable { viewModel.switchScreen(screen) }
-                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .padding(horizontal = 11.dp, vertical = 8.dp)
                   .testTag("nav_${screen.name.lowercase()}"),
                 verticalAlignment = Alignment.CenterVertically
               ) {
@@ -751,13 +842,13 @@ fun MainChatScreen(
                   imageVector = screenIcon(screen),
                   contentDescription = null,
                   tint = foreground,
-                  modifier = Modifier.size(14.dp)
+                  modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                   text = label,
                   color = foreground,
-                  fontSize = 11.sp,
+                  fontSize = 11.5.sp,
                   fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 )
               }
@@ -773,230 +864,254 @@ fun MainChatScreen(
         }
       },
       bottomBar = {
-        // Show Chat Bottom Bar only when in CHAT screen
         if (uiState.currentScreen == AppScreen.CHAT) {
-          Column(
+          Box(
             modifier = Modifier
               .fillMaxWidth()
-              .background(SurfaceObsidian)
-              .navigationBarsPadding()
-              .imePadding()
-              .padding(horizontal = 12.dp, vertical = 8.dp)
+              .background(SurfaceObsidian),
+            contentAlignment = Alignment.Center
           ) {
-            // Resource Guard Alert Banner: actual memory pressure or critical Android thermal status
-            if (uiState.resourceSnapshot?.isAiExecutionAllowed == false) {
-              Box(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(bottom = 6.dp)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(PerformanceBeastRed.copy(alpha = 0.2f))
-                  .border(1.dp, PerformanceBeastRed, RoundedCornerShape(8.dp))
-                  .padding(horizontal = 10.dp, vertical = 6.dp)
-              ) {
-                Text(
-                  text = "🛑 تولید متوقف شد: ${uiState.resourceSnapshot?.activeConstraintReason ?: "فشار منابع"}. پس از بازگشت حافظه و وضعیت حرارتی به محدودهٔ ایمن ادامه دهید.",
-                  color = PerformanceBeastRed,
-                  fontSize = 11.5.sp,
-                  fontWeight = FontWeight.Bold
-                )
-              }
-            }
-
-            // Intelligent Router Notice (if activated)
-            if (uiState.routerNotice != null) {
-              Box(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(bottom = 6.dp)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(NeonPinkContainer)
-                  .padding(horizontal = 10.dp, vertical = 4.dp)
-              ) {
-                Text(
-                  text = "🎯 مسیریاب هوشمند AI Router: ${uiState.routerNotice}",
-                  color = NeonPinkLight,
-                  fontSize = 11.sp
-                )
-              }
-            }
-
-            // Attachment Preview Tray
-            if (uiState.attachedFiles.isNotEmpty()) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState())
-                  .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-              ) {
-                uiState.attachedFiles.forEach { file ->
-                  AttachedFileChip(
-                    file = file,
-                    onRemove = { viewModel.removeAttachedFile(file) },
-                    onInspectZip = { viewModel.inspectZipDetail(file) }
-                  )
-                }
-              }
-            }
-
-            // Input Row
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 820.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-              // Attachment Menu Button
-              Box {
-                IconButton(
-                  onClick = { showAttachMenu = true },
-                  modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(SurfaceObsidianElevated)
-                    .border(1.dp, SurfaceCardBorder, CircleShape)
-                    .testTag("attach_menu_button")
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "پیوست فایل",
-                    tint = NeonPinkPrimary,
-                    modifier = Modifier.size(20.dp)
-                  )
-                }
-
-                DropdownMenu(
-                  expanded = showAttachMenu,
-                  onDismissRequest = { showAttachMenu = false },
-                  modifier = Modifier.background(SurfaceObsidianElevated)
-                ) {
-                  DropdownMenuItem(
-                    text = { Text("📦 فایل فشرده ZIP (پارس و RAG)", color = TextPrimary, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.FolderZip, contentDescription = null, tint = NeonPinkPrimary) },
-                    onClick = {
-                      showAttachMenu = false
-                      filePicker.launch(arrayOf("application/zip", "application/x-zip-compressed"))
-                    }
-                  )
-                  DropdownMenuItem(
-                    text = { Text("🖼️ تصویر / عکس (تحلیل Vision)", color = TextPrimary, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = NeonPinkPrimary) },
-                    onClick = {
-                      showAttachMenu = false
-                      filePicker.launch(arrayOf("image/*"))
-                    }
-                  )
-                  DropdownMenuItem(
-                    text = { Text("📄 سند متنی، کد یا PDF", color = TextPrimary, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = NeonPinkPrimary) },
-                    onClick = {
-                      showAttachMenu = false
-                      filePicker.launch(arrayOf("text/*", "application/json", "application/pdf", "*/*"))
-                    }
-                  )
-                  DropdownMenuItem(
-                    text = { Text("🧠 بارگذاری مدل هوش مصنوعی .gguf", color = TextPink, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = TextPink) },
-                    onClick = {
-                      showAttachMenu = false
-                      ggufTargetSlot = "TEXT"
-                      ggufPicker.launch(arrayOf("*/*"))
-                    }
-                  )
-                }
-              }
-
-              Spacer(modifier = Modifier.width(8.dp))
-
-              // Modern, low-overhead composer: one border, one text field, no
-              // Material decoration layers recomposing on every keystroke.
-              val inputBorder by animateColorAsState(
-                targetValue = if (inputText.isNotBlank()) NeonPinkPrimary.copy(alpha = 0.65f) else SurfaceCardBorder,
-                animationSpec = tween(180),
-                label = "inputBorder"
-              )
-
-              Box(
-                modifier = Modifier
-                  .weight(1f)
-                  .clip(RoundedCornerShape(24.dp))
-                  .background(SurfaceObsidianElevated)
-                  .border(1.dp, inputBorder, RoundedCornerShape(24.dp))
-                  .padding(horizontal = 14.dp, vertical = 11.dp),
-                contentAlignment = Alignment.CenterStart
-              ) {
-                if (inputText.isEmpty()) {
-                  Text(
-                    text = AppStrings.inputPlaceholder(uiState.appLanguage),
-                    color = TextTertiary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                }
-                BasicTextField(
-                  value = inputText,
-                  onValueChange = { inputText = it },
+              // Resource Guard Alert Banner
+              if (uiState.resourceSnapshot?.isAiExecutionAllowed == false) {
+                Box(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("chat_input_field"),
-                  textStyle = TextStyle(
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp
-                  ),
-                  cursorBrush = SolidColor(NeonPinkPrimary),
-                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                  keyboardActions = KeyboardActions(onSend = {
-                    if (inputText.isNotEmpty() || uiState.attachedFiles.isNotEmpty()) {
-                      viewModel.sendMessage(inputText)
-                      inputText = ""
-                    }
-                  }),
-                  maxLines = 5
-                )
-              }
-
-              Spacer(modifier = Modifier.width(8.dp))
-
-              // Send / Stop Button
-              if (uiState.isStreaming || uiState.isGeneratingImage) {
-                IconButton(
-                  onClick = { viewModel.stopGeneration() },
-                  modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(PerformanceBeastRed)
-                    .testTag("stop_generation_button")
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PerformanceBeastRed.copy(alpha = 0.2f))
+                    .border(1.dp, PerformanceBeastRed, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                  Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = "توقف",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                  val reason = uiState.resourceSnapshot?.activeConstraintReason
+                    ?: if (isFa) "فشار منابع" else "Resource limit"
+                  Text(
+                    text = if (isFa) {
+                      "🛑 تولید متوقف شد: $reason. پس از بازگشت حافظه و وضعیت حرارتی به محدودهٔ ایمن ادامه دهید."
+                    } else {
+                      "🛑 Generation paused: $reason. Resume once memory and thermals return to safe bounds."
+                    },
+                    color = PerformanceBeastRed,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
                   )
                 }
-              } else {
-                val canSend = inputText.isNotBlank() || uiState.attachedFiles.isNotEmpty()
-                IconButton(
-                  onClick = {
-                    if (canSend) {
-                      viewModel.sendMessage(inputText)
-                      inputText = ""
-                    }
-                  },
-                  enabled = canSend,
+              }
+
+              // Intelligent Router Notice
+              if (uiState.routerNotice != null) {
+                Box(
                   modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (canSend) NeonPinkPrimary else SurfaceCard)
-                    .testTag("send_button")
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(NeonPinkContainer)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "ارسال",
-                    tint = if (canSend) BackgroundPitchBlack else TextTertiary,
-                    modifier = Modifier.size(19.dp)
+                  Text(
+                    text = "🎯 AI Router: ${uiState.routerNotice}",
+                    color = NeonPinkLight,
+                    fontSize = 11.sp
                   )
+                }
+              }
+
+              // Attachment Preview Tray
+              if (uiState.attachedFiles.isNotEmpty()) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  uiState.attachedFiles.forEach { file ->
+                    AttachedFileChip(
+                      file = file,
+                      onRemove = { viewModel.removeAttachedFile(file) },
+                      onInspectZip = { viewModel.inspectZipDetail(file) },
+                      currentLanguage = lang
+                    )
+                  }
+                }
+              }
+
+              // Composer Row (all touch targets >= 48dp)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Box {
+                  IconButton(
+                    onClick = { showAttachMenu = true },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .clip(CircleShape)
+                      .background(SurfaceObsidianElevated)
+                      .border(1.dp, SurfaceCardBorder, CircleShape)
+                      .testTag("attach_menu_button")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Add,
+                      contentDescription = AppStrings.attachFile(lang),
+                      tint = NeonPinkPrimary,
+                      modifier = Modifier.size(21.dp)
+                    )
+                  }
+
+                  DropdownMenu(
+                    expanded = showAttachMenu,
+                    onDismissRequest = { showAttachMenu = false },
+                    modifier = Modifier.background(SurfaceObsidianElevated)
+                  ) {
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = if (isFa) "📦 فایل فشرده ZIP (پارس و RAG)" else "📦 ZIP Archive (Inspect & RAG)",
+                          color = TextPrimary,
+                          fontSize = 13.sp
+                        )
+                      },
+                      leadingIcon = { Icon(Icons.Default.FolderZip, contentDescription = null, tint = NeonPinkPrimary) },
+                      onClick = {
+                        showAttachMenu = false
+                        filePicker.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                      }
+                    )
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = if (isFa) "🖼️ تصویر / عکس (تحلیل Vision)" else "🖼️ Image / Photo (Vision analysis)",
+                          color = TextPrimary,
+                          fontSize = 13.sp
+                        )
+                      },
+                      leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, tint = NeonPinkPrimary) },
+                      onClick = {
+                        showAttachMenu = false
+                        filePicker.launch(arrayOf("image/*"))
+                      }
+                    )
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = if (isFa) "📄 سند متنی، کد یا PDF" else "📄 Document, Source Code or PDF",
+                          color = TextPrimary,
+                          fontSize = 13.sp
+                        )
+                      },
+                      leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, tint = NeonPinkPrimary) },
+                      onClick = {
+                        showAttachMenu = false
+                        filePicker.launch(arrayOf("text/*", "application/json", "application/pdf", "*/*"))
+                      }
+                    )
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = if (isFa) "🧠 بارگذاری مدل هوش مصنوعی .gguf" else "🧠 Import AI Model (.gguf)",
+                          color = TextPink,
+                          fontSize = 13.sp
+                        )
+                      },
+                      leadingIcon = { Icon(Icons.Default.Memory, contentDescription = null, tint = TextPink) },
+                      onClick = {
+                        showAttachMenu = false
+                        ggufTargetSlot = "TEXT"
+                        ggufPicker.launch(arrayOf("*/*"))
+                      }
+                    )
+                  }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                val inputBorder by animateColorAsState(
+                  targetValue = if (inputText.isNotBlank()) NeonPinkPrimary.copy(alpha = 0.65f) else SurfaceCardBorder,
+                  animationSpec = tween(180),
+                  label = "inputBorder"
+                )
+
+                Box(
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SurfaceObsidianElevated)
+                    .border(1.dp, inputBorder, RoundedCornerShape(24.dp))
+                    .padding(horizontal = 15.dp, vertical = 12.dp),
+                  contentAlignment = Alignment.CenterStart
+                ) {
+                  if (inputText.isEmpty()) {
+                    Text(
+                      text = AppStrings.inputPlaceholder(lang),
+                      color = TextTertiary,
+                      fontSize = 13.sp,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                  BasicTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("chat_input_field"),
+                    textStyle = TextStyle(
+                      color = TextPrimary,
+                      fontSize = 14.sp,
+                      lineHeight = 21.sp
+                    ),
+                    cursorBrush = SolidColor(NeonPinkPrimary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submitMessage() }),
+                    maxLines = 5
+                  )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                if (uiState.isStreaming || uiState.isGeneratingImage) {
+                  IconButton(
+                    onClick = { viewModel.stopGeneration() },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .clip(CircleShape)
+                      .background(PerformanceBeastRed)
+                      .testTag("stop_generation_button")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Stop,
+                      contentDescription = AppStrings.stop(lang),
+                      tint = Color.White,
+                      modifier = Modifier.size(21.dp)
+                    )
+                  }
+                } else {
+                  val canSend = inputText.isNotBlank() || uiState.attachedFiles.isNotEmpty()
+                  IconButton(
+                    onClick = submitMessage,
+                    enabled = canSend,
+                    modifier = Modifier
+                      .size(48.dp)
+                      .clip(CircleShape)
+                      .background(if (canSend) NeonPinkPrimary else SurfaceCard)
+                      .testTag("send_button")
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Filled.Send,
+                      contentDescription = AppStrings.send(lang),
+                      tint = if (canSend) BackgroundPitchBlack else TextTertiary,
+                      modifier = Modifier.size(20.dp)
+                    )
+                  }
                 }
               }
             }
@@ -1008,207 +1123,118 @@ fun MainChatScreen(
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding)
-          .background(
-            Brush.verticalGradient(
-              listOf(Color(0xFF0D0A13), BackgroundPitchBlack, Color(0xFF07070B))
-            )
-          )
+          .background(CanvasAmbientGradient)
       ) {
-        // Cross-fade between hubs instead of an abrupt screen swap.
         AnimatedContent(
           targetState = uiState.currentScreen,
           transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
           label = "hubScreen"
         ) { screen ->
-        when (screen) {
-          AppScreen.MODELS -> ModelsHubScreen(viewModel = viewModel)
-          AppScreen.FILES -> FilesRagScreen(viewModel = viewModel)
-          AppScreen.IMAGE -> ImageHubScreen(viewModel = viewModel)
-          AppScreen.VOICE -> VoiceHubScreen(viewModel = viewModel)
-          AppScreen.PERFORMANCE -> PerformanceHubScreen(viewModel = viewModel)
-          AppScreen.SETTINGS -> SettingsHubScreen(viewModel = viewModel)
-          AppScreen.CHAT -> {
-            // Main Chat Content
-            if (uiState.messages.isEmpty() && !uiState.isStreaming && !uiState.isGeneratingImage) {
-              Column(
-                modifier = Modifier
-                  .fillMaxSize()
-                  .verticalScroll(rememberScrollState())
-                  .padding(horizontal = 18.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Top
-              ) {
+          when (screen) {
+            AppScreen.MODELS -> ModelsHubScreen(viewModel = viewModel)
+            AppScreen.FILES -> FilesRagScreen(viewModel = viewModel)
+            AppScreen.IMAGE -> ImageHubScreen(viewModel = viewModel)
+            AppScreen.VOICE -> VoiceHubScreen(viewModel = viewModel)
+            AppScreen.PERFORMANCE -> PerformanceHubScreen(viewModel = viewModel)
+            AppScreen.SETTINGS -> SettingsHubScreen(viewModel = viewModel)
+            AppScreen.CHAT -> {
+              if (uiState.messages.isEmpty() && !uiState.isStreaming && !uiState.isGeneratingImage) {
                 Box(
-                  modifier = Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(
-                      Brush.radialGradient(
-                        colors = listOf(NeonPinkPrimary.copy(alpha = 0.32f), Color.Transparent)
-                      )
-                    ),
-                  contentAlignment = Alignment.Center
+                  modifier = Modifier.fillMaxSize(),
+                  contentAlignment = Alignment.TopCenter
                 ) {
-                  Box(
+                  Column(
                     modifier = Modifier
-                      .size(62.dp)
-                      .clip(CircleShape)
-                      .background(Brush.linearGradient(listOf(NeonPinkPrimary, AccentPurple)))
-                      .border(1.dp, NeonPinkLight.copy(alpha = 0.6f), CircleShape),
-                    contentAlignment = Alignment.Center
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.AutoAwesome,
-                      contentDescription = null,
-                      tint = BackgroundPitchBlack,
-                      modifier = Modifier.size(30.dp)
-                    )
-                  }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                  text = AppStrings.appTitle(uiState.appLanguage),
-                  color = TextPrimary,
-                  fontSize = 23.sp,
-                  fontWeight = FontWeight.Bold,
-                  letterSpacing = 0.3.sp
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                  text = AppStrings.appSubtitle(uiState.appLanguage),
-                  color = TextSecondary,
-                  fontSize = 12.sp,
-                  textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Honest model readiness card — tapping it opens the model hub.
-                Surface(
-                  onClick = { viewModel.switchScreen(AppScreen.MODELS) },
-                  shape = RoundedCornerShape(14.dp),
-                  color = if (uiState.textSlotModel.isLoaded) SurfaceCard else NeonPinkContainer,
-                  border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (uiState.textSlotModel.isLoaded) SurfaceCardBorder else NeonPinkPrimary.copy(alpha = 0.5f)
-                  )
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                      .fillMaxSize()
+                      .widthIn(max = 720.dp)
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 18.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Top
                   ) {
                     Box(
                       modifier = Modifier
-                        .size(7.dp)
+                        .size(86.dp)
                         .clip(CircleShape)
-                        .background(if (uiState.textSlotModel.isLoaded) TurboActiveGreen else AccentAmber)
-                    )
-                    Spacer(modifier = Modifier.width(7.dp))
+                        .background(
+                          Brush.radialGradient(
+                            colors = listOf(NeonPinkPrimary.copy(alpha = 0.34f), Color.Transparent)
+                          )
+                        ),
+                      contentAlignment = Alignment.Center
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .size(64.dp)
+                          .clip(CircleShape)
+                          .background(BrandAccentBrush)
+                          .border(1.dp, NeonPinkLight.copy(alpha = 0.6f), CircleShape),
+                        contentAlignment = Alignment.Center
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.AutoAwesome,
+                          contentDescription = null,
+                          tint = BackgroundPitchBlack,
+                          modifier = Modifier.size(31.dp)
+                        )
+                      }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                      text = if (uiState.textSlotModel.isLoaded) {
-                        "آماده: ${uiState.textSlotModel.modelName.take(24)}"
-                      } else {
-                        "مدلی بارگذاری نشده — انتخاب مدل GGUF"
-                      },
-                      color = if (uiState.textSlotModel.isLoaded) TextSecondary else NeonPinkLight,
-                      fontSize = 11.5.sp,
-                      fontWeight = FontWeight.Medium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
+                      text = AppStrings.appTitle(lang),
+                      color = TextPrimary,
+                      fontSize = 24.sp,
+                      fontWeight = FontWeight.Bold,
+                      fontFamily = SaliBrandFontFamily,
+                      letterSpacing = 0.3.sp
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                      Icons.AutoMirrored.Filled.ArrowForward,
-                      contentDescription = null,
-                      tint = TextTertiary,
-                      modifier = Modifier.size(14.dp)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                      text = AppStrings.appSubtitle(lang),
+                      color = TextSecondary,
+                      fontSize = 12.sp,
+                      lineHeight = 18.sp,
+                      textAlign = TextAlign.Center
                     )
-                  }
-                }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically
-                ) {
-                  Text(
-                    text = if (uiState.appLanguage == AppLanguage.FA) "شروع سریع" else "Quick start",
-                    color = TextPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                  )
-                  Text(
-                    text = if (uiState.appLanguage == AppLanguage.FA) "آفلاین • خصوصی" else "Offline • Private",
-                    color = TextTertiary,
-                    fontSize = 10.sp
-                  )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val quickActions = if (uiState.appLanguage == AppLanguage.FA) listOf(
-                  ChatSuggestion("گفت‌وگو با مدل محلی", "پرسش و پاسخ کاملاً آفلاین روی همین گوشی", "سلام! خودت را معرفی کن و بگو چه کارهایی می‌توانی آفلاین انجام دهی.", Icons.Default.Chat, NeonPinkPrimary),
-                  ChatSuggestion("تحلیل فایل و سورس‌کد", "ZIP، متن و PDF با بازیابی محلی RAG", "این فایل را بررسی و خلاصه کن", Icons.Default.FolderZip, AccentCyan),
-                  ChatSuggestion("انتخاب مدل مناسب گوشی", "مدل‌های سبک و سریع GGUF", "", Icons.Default.Memory, AccentPurple, opensModels = true),
-                  ChatSuggestion("وضعیت سخت‌افزار", "RAM، دما و تنظیمات Turbo", "مشخصات و وضعیت بهینه‌سازی سخت‌افزاری این دستگاه چیست؟", Icons.Default.Speed, HyperOsOrange)
-                ) else listOf(
-                  ChatSuggestion("Chat with a local model", "Private answers running entirely on this phone", "Hello! Introduce yourself and tell me what you can do offline.", Icons.Default.Chat, NeonPinkPrimary),
-                  ChatSuggestion("Analyse files and code", "ZIP, text and PDF with local RAG", "Please inspect and summarize this file", Icons.Default.FolderZip, AccentCyan),
-                  ChatSuggestion("Choose the right model", "Fast, lightweight GGUF models", "", Icons.Default.Memory, AccentPurple, opensModels = true),
-                  ChatSuggestion("Hardware status", "RAM, thermals and Turbo tuning", "What are the hardware optimization specs of this device?", Icons.Default.Speed, HyperOsOrange)
-                )
-
-                Column(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                  quickActions.forEach { item ->
+                    // Honest model readiness pill (>= 48dp height)
                     Surface(
-                      onClick = {
-                        if (item.opensModels) {
-                          viewModel.switchScreen(AppScreen.MODELS)
-                        } else {
-                          inputText = item.prompt
-                        }
-                      },
+                      onClick = { viewModel.switchScreen(AppScreen.MODELS) },
                       shape = RoundedCornerShape(14.dp),
-                      color = SurfaceCard,
-                      border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder),
-                      modifier = Modifier.fillMaxWidth()
+                      color = if (uiState.textSlotModel.isLoaded) SurfaceCard else NeonPinkContainer,
+                      border = BorderStroke(
+                        1.dp,
+                        if (uiState.textSlotModel.isLoaded) SurfaceCardBorder else NeonPinkPrimary.copy(alpha = 0.55f)
+                      ),
+                      modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                       Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                       ) {
                         Box(
                           modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(item.accent.copy(alpha = 0.12f)),
-                          contentAlignment = Alignment.Center
-                        ) {
-                          Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = item.accent,
-                            modifier = Modifier.size(19.dp)
-                          )
-                        }
-                        Spacer(modifier = Modifier.width(11.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                          Text(item.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                          Spacer(modifier = Modifier.height(1.dp))
-                          Text(
-                            text = item.subtitle,
-                            color = TextSecondary,
-                            fontSize = 10.5.sp,
-                            lineHeight = 15.sp,
-                            maxLines = 2
-                          )
-                        }
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (uiState.textSlotModel.isLoaded) TurboActiveGreen else AccentAmber)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                          text = if (uiState.textSlotModel.isLoaded) {
+                            "${AppStrings.readyBadge(lang)}: ${uiState.textSlotModel.modelName.take(26)}"
+                          } else {
+                            if (isFa) "مدلی بارگذاری نشده — انتخاب مدل GGUF" else "No model loaded — Pick a GGUF model"
+                          },
+                          color = if (uiState.textSlotModel.isLoaded) TextPrimary else NeonPinkLight,
+                          fontSize = 12.sp,
+                          fontWeight = FontWeight.Medium,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                           Icons.AutoMirrored.Filled.ArrowForward,
                           contentDescription = null,
@@ -1217,121 +1243,250 @@ fun MainChatScreen(
                         )
                       }
                     }
-                  }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                  text = if (uiState.appLanguage == AppLanguage.FA) {
-                    "همهٔ مدل‌ها روی همین دستگاه اجرا می‌شوند؛ هیچ داده‌ای به اینترنت ارسال نمی‌شود."
-                  } else {
-                    "Every model runs on this device; no data leaves your phone."
-                  },
-                  color = TextTertiary,
-                  fontSize = 10.sp,
-                  lineHeight = 15.sp,
-                  textAlign = TextAlign.Center
-                )
-              }
-            } else {
-              Column(modifier = Modifier.fillMaxSize()) {
-                // In-conversation search field (toggled from the top bar).
-                AnimatedVisibility(visible = showChatSearch) {
-                  OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("جست‌وجو در این گفت‌وگو…", color = TextTertiary, fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                      focusedContainerColor = BackgroundPitchBlack,
-                      unfocusedContainerColor = BackgroundPitchBlack,
-                      focusedBorderColor = NeonPinkPrimary,
-                      unfocusedBorderColor = SurfaceCardBorder,
-                      focusedTextColor = TextPrimary,
-                      unfocusedTextColor = TextPrimary
-                    ),
-                    trailingIcon = {
-                      if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                          Icon(Icons.Default.Close, contentDescription = "پاک کردن", tint = TextTertiary, modifier = Modifier.size(15.dp))
-                        }
-                      }
-                    },
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 14.dp, vertical = 4.dp)
-                      .testTag("chat_search_field")
-                  )
-                }
+                    Spacer(modifier = Modifier.height(22.dp))
 
-                LazyColumn(
-                  state = listState,
-                  modifier = Modifier.fillMaxSize(),
-                  contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 10.dp, bottom = 64.dp)
-                ) {
-                  items(
-                    items = if (searchQuery.isBlank()) {
-                      uiState.messages
-                    } else {
-                      uiState.messages.filter { msg ->
-                        msg.content.contains(searchQuery, ignoreCase = true) ||
-                          (msg.thinkingContent ?: "").contains(searchQuery, ignoreCase = true)
-                      }
-                    },
-                    key = { it.id },
-                    contentType = { "message" }
-                  ) { msg ->
-                  MessageBubble(
-                    message = msg,
-                    currentLanguage = uiState.appLanguage,
-                    onInspectZip = { zipName ->
-                      val found = uiState.attachedFiles.find { it.fileName == zipName }
-                      if (found != null) viewModel.inspectZipDetail(found)
-                    },
-                    modifier = Modifier.animateItem()
-                  )
-                }
-
-                if (uiState.isGeneratingImage) {
-                  item {
-                    Box(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, NeonPinkPrimary, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
                     ) {
-                      Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                          CircularProgressIndicator(modifier = Modifier.size(18.dp), color = NeonPinkPrimary, strokeWidth = 2.dp)
-                          Spacer(modifier = Modifier.width(8.dp))
-                          Text(
-                            text = "تولید تصویر در موتور انتشار محلی (${uiState.imageProgress?.step ?: 1}/${uiState.imageProgress?.totalSteps ?: 15})...",
-                            color = NeonPinkLight,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                          )
+                      Text(
+                        text = if (isFa) "شروع سریع" else "Quick start",
+                        color = TextPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                      )
+                      Text(
+                        text = if (isFa) "آفلاین • خصوصی" else "Offline • Private",
+                        color = TextTertiary,
+                        fontSize = 10.5.sp
+                      )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val quickActions = if (isFa) listOf(
+                      ChatSuggestion("گفت‌وگو با مدل محلی", "پرسش و پاسخ کاملاً آفلاین روی همین گوشی", "سلام! خودت را معرفی کن و بگو چه کارهایی می‌توانی آفلاین انجام دهی.", Icons.AutoMirrored.Filled.Chat, NeonPinkPrimary),
+                      ChatSuggestion("تحلیل فایل و سورس‌کد", "ZIP، متن و PDF با بازیابی محلی RAG", "این فایل را بررسی و خلاصه کن", Icons.Default.FolderZip, AccentCyan),
+                      ChatSuggestion("انتخاب مدل مناسب گوشی", "مدل‌های سبک و سریع GGUF", "", Icons.Default.Memory, AccentPurple, targetScreen = AppScreen.MODELS),
+                      ChatSuggestion("وضعیت سخت‌افزار و HyperOS", "RAM، دما، بنچمارک و تنظیمات Turbo", "", Icons.Default.Speed, HyperOsOrange, opensTuning = true)
+                    ) else listOf(
+                      ChatSuggestion("Chat with a local model", "Private answers running entirely on this phone", "Hello! Introduce yourself and tell me what you can do offline.", Icons.AutoMirrored.Filled.Chat, NeonPinkPrimary),
+                      ChatSuggestion("Inspect files and code", "ZIP, text and PDF with local RAG", "Please inspect and summarize this file", Icons.Default.FolderZip, AccentCyan),
+                      ChatSuggestion("Choose the right model", "Fast, lightweight GGUF models", "", Icons.Default.Memory, AccentPurple, targetScreen = AppScreen.MODELS),
+                      ChatSuggestion("Hardware status & HyperOS", "RAM, thermals, benchmark & Turbo", "", Icons.Default.Speed, HyperOsOrange, opensTuning = true)
+                    )
+
+                    Column(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      quickActions.forEach { item ->
+                        Surface(
+                          onClick = {
+                            when {
+                              item.targetScreen != null -> viewModel.switchScreen(item.targetScreen)
+                              item.opensTuning -> viewModel.toggleXiaomiTuning(true)
+                              else -> inputText = item.prompt
+                            }
+                          },
+                          shape = RoundedCornerShape(14.dp),
+                          color = SurfaceCard,
+                          border = BorderStroke(1.dp, SurfaceCardBorder),
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                        ) {
+                          Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                          ) {
+                            Box(
+                              modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(item.accent.copy(alpha = 0.12f)),
+                              contentAlignment = Alignment.Center
+                            ) {
+                              Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = item.accent,
+                                modifier = Modifier.size(19.dp)
+                              )
+                            }
+                            Spacer(modifier = Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(item.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                              Spacer(modifier = Modifier.height(1.dp))
+                              Text(
+                                text = item.subtitle,
+                                color = TextSecondary,
+                                fontSize = 10.5.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2
+                              )
+                            }
+                            Icon(
+                              Icons.AutoMirrored.Filled.ArrowForward,
+                              contentDescription = null,
+                              tint = TextTertiary,
+                              modifier = Modifier.size(15.dp)
+                            )
+                          }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = uiState.imageProgress?.currentStage ?: "Denoising...", color = TextSecondary, fontSize = 11.sp)
                       }
                     }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                      text = if (isFa) {
+                        "همهٔ مدل‌ها روی همین دستگاه اجرا می‌شوند؛ هیچ داده‌ای به اینترنت ارسال نمی‌شود."
+                      } else {
+                        "Every model runs locally on this device; zero data leaves your phone."
+                      },
+                      color = TextTertiary,
+                      fontSize = 10.5.sp,
+                      lineHeight = 16.sp,
+                      textAlign = TextAlign.Center
+                    )
                   }
                 }
+              } else {
+                Box(
+                  modifier = Modifier.fillMaxSize(),
+                  contentAlignment = Alignment.TopCenter
+                ) {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxSize()
+                      .widthIn(max = 820.dp)
+                  ) {
+                    // In-conversation search field
+                    AnimatedVisibility(visible = showChatSearch) {
+                      OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                          Text(
+                            text = if (isFa) "جست‌وجو در این گفت‌وگو…" else "Search in this conversation…",
+                            color = TextTertiary,
+                            fontSize = 12.sp
+                          )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                          focusedContainerColor = BackgroundPitchBlack,
+                          unfocusedContainerColor = BackgroundPitchBlack,
+                          focusedBorderColor = NeonPinkPrimary,
+                          unfocusedBorderColor = SurfaceCardBorder,
+                          focusedTextColor = TextPrimary,
+                          unfocusedTextColor = TextPrimary
+                        ),
+                        trailingIcon = {
+                          if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                              onClick = { searchQuery = "" },
+                              modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                              Icon(
+                                Icons.Default.Close,
+                                contentDescription = if (isFa) "پاک کردن جستجو" else "Clear search",
+                                tint = TextTertiary,
+                                modifier = Modifier.size(16.dp)
+                              )
+                            }
+                          }
+                        },
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(horizontal = 14.dp, vertical = 6.dp)
+                          .testTag("chat_search_field")
+                      )
+                    }
 
-                  if (uiState.isStreaming) {
-                    item(key = "live_generation", contentType = "live") {
-                      LiveGenerationItem(viewModel = viewModel)
+                    val filteredMessages = remember(uiState.messages, searchQuery) {
+                      if (searchQuery.isBlank()) {
+                        uiState.messages
+                      } else {
+                        uiState.messages.filter { msg ->
+                          msg.content.contains(searchQuery, ignoreCase = true) ||
+                            (msg.thinkingContent ?: "").contains(searchQuery, ignoreCase = true)
+                        }
+                      }
+                    }
+
+                    LazyColumn(
+                      state = listState,
+                      modifier = Modifier.fillMaxSize(),
+                      contentPadding = PaddingValues(top = 10.dp, bottom = 72.dp)
+                    ) {
+                      items(
+                        items = filteredMessages,
+                        key = { it.id },
+                        contentType = { "message" }
+                      ) { msg ->
+                        MessageBubble(
+                          message = msg,
+                          currentLanguage = lang,
+                          onInspectZip = { zipName ->
+                            val found = uiState.attachedFiles.find { it.fileName == zipName }
+                            if (found != null) viewModel.inspectZipDetail(found)
+                          },
+                          modifier = Modifier.animateItem()
+                        )
+                      }
+
+                      if (uiState.isGeneratingImage) {
+                        item {
+                          Box(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .padding(horizontal = 14.dp, vertical = 6.dp)
+                              .clip(RoundedCornerShape(12.dp))
+                              .background(SurfaceCard)
+                              .border(1.dp, NeonPinkPrimary, RoundedCornerShape(12.dp))
+                              .padding(12.dp)
+                          ) {
+                            Column {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = NeonPinkPrimary, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                  text = if (isFa) {
+                                    "تولید تصویر محلی (${uiState.imageProgress?.step ?: 1}/${uiState.imageProgress?.totalSteps ?: 15})..."
+                                  } else {
+                                    "Rendering procedural artwork (${uiState.imageProgress?.step ?: 1}/${uiState.imageProgress?.totalSteps ?: 15})..."
+                                  },
+                                  color = NeonPinkLight,
+                                  fontSize = 12.5.sp,
+                                  fontWeight = FontWeight.Bold
+                                )
+                              }
+                              Spacer(modifier = Modifier.height(6.dp))
+                              Text(
+                                text = uiState.imageProgress?.currentStage ?: if (isFa) "در حال لایه‌چینی..." else "Composing layers...",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                              )
+                            }
+                          }
+                        }
+                      }
+
+                      if (uiState.isStreaming) {
+                        item(key = "live_generation", contentType = "live") {
+                          LiveGenerationItem(viewModel = viewModel, currentLanguage = lang)
+                        }
+                      }
                     }
                   }
                 }
               }
             }
           }
-        }
         }
 
         AnimatedVisibility(
@@ -1353,9 +1508,14 @@ fun MainChatScreen(
             },
             containerColor = NeonPinkPrimary,
             contentColor = BackgroundPitchBlack,
-            modifier = Modifier.testTag("scroll_to_bottom_button")
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("scroll_to_bottom_button")
           ) {
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "رفتن به آخرین پیام")
+            Icon(
+              Icons.Default.KeyboardArrowDown,
+              contentDescription = if (isFa) "رفتن به آخرین پیام" else "Scroll to bottom"
+            )
           }
         }
       }
@@ -1380,7 +1540,8 @@ fun MainChatScreen(
       onSelectImagePreset = { name, quant, size ->
         viewModel.setPresetImageModel(name, quant, size)
         viewModel.toggleModelManager(false)
-      }
+      },
+      currentLanguage = lang
     )
   }
 
@@ -1395,14 +1556,16 @@ fun MainChatScreen(
       isBatteryOptimizationIgnored = uiState.isBatteryOptimizationIgnored,
       kvCacheLabel = uiState.kvCacheInfoLabel,
       onOpenBatterySettings = { viewModel.openHyperOsBatterySettings() },
-      onOpenAutostartSettings = { viewModel.openHyperOsAutostartSettings() }
+      onOpenAutostartSettings = { viewModel.openHyperOsAutostartSettings() },
+      currentLanguage = lang
     )
   }
 
   uiState.activeZipDetail?.let { zipFile ->
     ZipViewerDialog(
       zipFile = zipFile,
-      onDismiss = { viewModel.inspectZipDetail(null) }
+      onDismiss = { viewModel.inspectZipDetail(null) },
+      currentLanguage = lang
     )
   }
 }
@@ -1413,7 +1576,8 @@ private data class ChatSuggestion(
   val prompt: String,
   val icon: ImageVector,
   val accent: Color,
-  val opensModels: Boolean = false
+  val targetScreen: AppScreen? = null,
+  val opensTuning: Boolean = false
 )
 
 /**
@@ -1421,8 +1585,12 @@ private data class ChatSuggestion(
  * so token batches never recompose the app bar, drawer, tabs, composer or history.
  */
 @Composable
-private fun LiveGenerationItem(viewModel: MainViewModel) {
+private fun LiveGenerationItem(
+  viewModel: MainViewModel,
+  currentLanguage: AppLanguage
+) {
   val live by viewModel.liveStream.collectAsState()
+  val isFa = currentLanguage == AppLanguage.FA
 
   Column(
     modifier = Modifier
@@ -1449,22 +1617,43 @@ private fun LiveGenerationItem(viewModel: MainViewModel) {
       Spacer(modifier = Modifier.width(10.dp))
 
       Column(modifier = Modifier.weight(1f)) {
+        if (live.tokensPerSecond > 0f) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            StudioPillBadge(
+              text = String.format(Locale.US, "%.1f tok/s", live.tokensPerSecond),
+              accent = TurboActiveGreen,
+              monospace = true
+            )
+            Text(
+              text = if (isFa) "در حال تولید زنده…" else "Streaming live…",
+              color = TextTertiary,
+              fontSize = 10.5.sp
+            )
+          }
+        }
+
         if (live.thinking.isNotEmpty()) {
           ThinkingProcessCard(
             thinkingText = live.thinking,
             isStreaming = live.answer.isEmpty(),
             durationMs = live.thinkingDurationMs,
             tokensPerSec = live.tokensPerSecond,
+            currentLanguage = currentLanguage,
             modifier = Modifier.padding(bottom = 8.dp)
           )
         }
 
         if (live.answer.isNotEmpty()) {
-          // The caret is painted inside the last paragraph, so the live answer no
-          // longer jumps by one line every time a streamed block is completed.
-          com.example.ui.components.MarkdownContent(
+          MarkdownContent(
             rawText = live.answer,
-            trailingCaret = true
+            trailingCaret = true,
+            currentLanguage = currentLanguage
           )
         } else if (live.thinking.isEmpty()) {
           Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1475,7 +1664,7 @@ private fun LiveGenerationItem(viewModel: MainViewModel) {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-              text = "در حال آماده‌سازی مدل و context...",
+              text = if (isFa) "در حال آماده‌سازی مدل و context…" else "Preparing model and context…",
               color = TextSecondary,
               fontSize = 11.5.sp
             )
@@ -1487,7 +1676,7 @@ private fun LiveGenerationItem(viewModel: MainViewModel) {
 }
 
 private fun screenIcon(screen: AppScreen): ImageVector = when (screen) {
-  AppScreen.CHAT -> Icons.Default.Chat
+  AppScreen.CHAT -> Icons.AutoMirrored.Filled.Chat
   AppScreen.MODELS -> Icons.Default.Memory
   AppScreen.FILES -> Icons.Default.Folder
   AppScreen.IMAGE -> Icons.Default.Image

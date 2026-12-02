@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,21 +24,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AirplanemodeActive
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,17 +45,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.filled.Translate
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
-import com.example.core.llm.GenerationParams
+import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioPageFrame
+import com.example.ui.components.StudioPillBadge
+import com.example.ui.components.StudioSectionHeader
 import com.example.ui.theme.BackgroundPitchBlack
 import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliBrandFontFamily
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.TextPink
@@ -64,6 +69,7 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.TurboActiveGreen
 import com.example.viewmodel.MainViewModel
+import java.util.Locale
 
 @Composable
 fun SettingsHubScreen(
@@ -71,84 +77,58 @@ fun SettingsHubScreen(
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsState()
+  val lang = uiState.appLanguage
+  val isFa = lang == AppLanguage.FA
   val context = LocalContext.current
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .background(BackgroundPitchBlack)
-      .verticalScroll(rememberScrollState())
-      .padding(16.dp)
-  ) {
-    // Header
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Column {
-        Text(
-          text = AppStrings.settingsTitle(uiState.appLanguage),
-          color = TextPrimary,
-          fontSize = 19.sp,
-          fontWeight = FontWeight.Bold
-        )
-        Text(
-          text = AppStrings.settingsSubtitle(uiState.appLanguage),
-          color = TextSecondary,
-          fontSize = 12.sp
-        )
-      }
-
-      Icon(Icons.Default.Settings, contentDescription = null, tint = NeonPinkPrimary)
-    }
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    // 🌐 Language Selection Card (Bilingual English & Persian)
-    Card(
+  StudioPageFrame(modifier = modifier) {
+    Column(
       modifier = Modifier
-        .fillMaxWidth()
-        .testTag("language_settings_card"),
-      colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.5f)),
-      shape = RoundedCornerShape(14.dp)
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      Column(modifier = Modifier.padding(14.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-              modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(NeonPinkPrimary.copy(alpha = 0.15f)),
-              contentAlignment = Alignment.Center
-            ) {
-              Icon(
-                Icons.Default.Translate,
-                contentDescription = null,
-                tint = NeonPinkPrimary,
-                modifier = Modifier.size(20.dp)
-              )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-              Text(
-                text = AppStrings.languageSettingTitle(uiState.appLanguage),
-                color = TextPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold
-              )
-              Text(
-                text = AppStrings.languageSettingSubtitle(uiState.appLanguage),
-                color = TextSecondary,
-                fontSize = 11.sp
-              )
-            }
+      StudioSectionHeader(
+        icon = Icons.Default.Settings,
+        title = AppStrings.settingsTitle(lang),
+        subtitle = AppStrings.settingsSubtitle(lang),
+        accent = NeonPinkPrimary
+      )
+
+      // Language Selection Card (Bilingual English & Persian)
+      StudioCard(
+        modifier = Modifier.testTag("language_settings_card"),
+        borderColor = NeonPinkPrimary.copy(alpha = 0.5f)
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Box(
+            modifier = Modifier
+              .size(38.dp)
+              .clip(CircleShape)
+              .background(NeonPinkPrimary.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              Icons.Default.Translate,
+              contentDescription = null,
+              tint = NeonPinkPrimary,
+              modifier = Modifier.size(20.dp)
+            )
+          }
+          Spacer(modifier = Modifier.width(10.dp))
+          Column {
+            Text(
+              text = AppStrings.languageSettingTitle(lang),
+              color = TextPrimary,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Bold
+            )
+            Text(
+              text = AppStrings.languageSettingSubtitle(lang),
+              color = TextSecondary,
+              fontSize = 11.sp
+            )
           }
         }
 
@@ -158,16 +138,16 @@ fun SettingsHubScreen(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          // Persian (FA) Option
-          val isFa = uiState.appLanguage == AppLanguage.FA
+          val isFaSelected = lang == AppLanguage.FA
           Box(
             modifier = Modifier
               .weight(1f)
+              .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(10.dp))
-              .background(if (isFa) NeonPinkContainer else BackgroundPitchBlack)
+              .background(if (isFaSelected) NeonPinkContainer else BackgroundPitchBlack)
               .border(
                 1.dp,
-                if (isFa) NeonPinkPrimary else SurfaceCardBorder,
+                if (isFaSelected) NeonPinkPrimary else SurfaceCardBorder,
                 RoundedCornerShape(10.dp)
               )
               .clickable {
@@ -183,23 +163,23 @@ fun SettingsHubScreen(
               Spacer(modifier = Modifier.width(6.dp))
               Text(
                 text = "فارسی (RTL)",
-                color = if (isFa) NeonPinkLight else TextSecondary,
+                color = if (isFaSelected) NeonPinkLight else TextSecondary,
                 fontSize = 13.sp,
-                fontWeight = if (isFa) FontWeight.Bold else FontWeight.Normal
+                fontWeight = if (isFaSelected) FontWeight.Bold else FontWeight.Normal
               )
             }
           }
 
-          // English (EN) Option
-          val isEn = uiState.appLanguage == AppLanguage.EN
+          val isEnSelected = lang == AppLanguage.EN
           Box(
             modifier = Modifier
               .weight(1f)
+              .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(10.dp))
-              .background(if (isEn) NeonPinkContainer else BackgroundPitchBlack)
+              .background(if (isEnSelected) NeonPinkContainer else BackgroundPitchBlack)
               .border(
                 1.dp,
-                if (isEn) NeonPinkPrimary else SurfaceCardBorder,
+                if (isEnSelected) NeonPinkPrimary else SurfaceCardBorder,
                 RoundedCornerShape(10.dp)
               )
               .clickable {
@@ -215,88 +195,101 @@ fun SettingsHubScreen(
               Spacer(modifier = Modifier.width(6.dp))
               Text(
                 text = "English (LTR)",
-                color = if (isEn) NeonPinkLight else TextSecondary,
+                color = if (isEnSelected) NeonPinkLight else TextSecondary,
                 fontSize = 13.sp,
-                fontWeight = if (isEn) FontWeight.Bold else FontWeight.Normal
+                fontWeight = if (isEnSelected) FontWeight.Bold else FontWeight.Normal
               )
             }
           }
         }
       }
-    }
 
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // 🎛️ Generation Parameters Card (real llama.cpp sampling knobs)
-    val genParams = uiState.generationParams
-    Card(
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("generation_params_card"),
-      colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.5f)),
-      shape = RoundedCornerShape(14.dp)
-    ) {
-      Column(modifier = Modifier.padding(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Icon(Icons.Default.Tune, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Column {
-            Text(
-              text = AppStrings.genParamsTitle(uiState.appLanguage),
-              color = TextPrimary,
-              fontSize = 13.5.sp,
-              fontWeight = FontWeight.Bold
-            )
-            Text(
-              text = AppStrings.genParamsSubtitle(uiState.appLanguage),
-              color = TextSecondary,
-              fontSize = 11.sp
-            )
+      // Generation Parameters Card (real llama.cpp sampling knobs)
+      val genParams = uiState.generationParams
+      val isSimpleMode = uiState.userModeLevel == "SIMPLE"
+      StudioCard(
+        modifier = Modifier.testTag("generation_params_card"),
+        borderColor = NeonPinkPrimary.copy(alpha = 0.5f)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Default.Tune, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Column {
+              Text(
+                text = AppStrings.genParamsTitle(lang),
+                color = TextPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = AppStrings.genParamsSubtitle(lang),
+                color = TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+              )
+            }
           }
+          Spacer(modifier = Modifier.width(8.dp))
+          StudioPillBadge(
+            text = when (uiState.userModeLevel) {
+              "SIMPLE" -> if (isFa) "ساده" else "Simple"
+              "ADVANCED" -> if (isFa) "پیشرفته" else "Advanced"
+              else -> if (isFa) "متعادل" else "Balanced"
+            },
+            accent = if (uiState.userModeLevel == "ADVANCED") TurboActiveGreen else NeonPinkPrimary
+          )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         ParamSlider(
-          label = AppStrings.genTemperature(uiState.appLanguage),
-          valueText = String.format(java.util.Locale.US, "%.2f", genParams.temperature),
+          label = AppStrings.genTemperature(lang),
+          valueText = String.format(Locale.US, "%.2f", genParams.temperature),
           value = genParams.temperature,
           range = 0f..2f,
           onValueChange = { viewModel.updateGenerationParams(genParams.copy(temperature = it)) }
         )
+        if (!isSimpleMode) {
+          ParamSlider(
+            label = AppStrings.genTopP(lang),
+            valueText = String.format(Locale.US, "%.2f", genParams.topP),
+            value = genParams.topP,
+            range = 0.05f..1f,
+            onValueChange = { viewModel.updateGenerationParams(genParams.copy(topP = it)) }
+          )
+          ParamSlider(
+            label = AppStrings.genTopK(lang),
+            valueText = genParams.topK.toString(),
+            value = genParams.topK.toFloat(),
+            range = 0f..100f,
+            steps = 99,
+            onValueChange = { viewModel.updateGenerationParams(genParams.copy(topK = it.toInt())) }
+          )
+        }
         ParamSlider(
-          label = AppStrings.genTopP(uiState.appLanguage),
-          valueText = String.format(java.util.Locale.US, "%.2f", genParams.topP),
-          value = genParams.topP,
-          range = 0.05f..1f,
-          onValueChange = { viewModel.updateGenerationParams(genParams.copy(topP = it)) }
-        )
-        ParamSlider(
-          label = AppStrings.genTopK(uiState.appLanguage),
-          valueText = genParams.topK.toString(),
-          value = genParams.topK.toFloat(),
-          range = 0f..100f,
-          steps = 99,
-          onValueChange = { viewModel.updateGenerationParams(genParams.copy(topK = it.toInt())) }
-        )
-        ParamSlider(
-          label = AppStrings.genMaxTokens(uiState.appLanguage),
+          label = AppStrings.genMaxTokens(lang),
           valueText = genParams.maxTokens.toString(),
           value = genParams.maxTokens.toFloat(),
           range = 16f..4096f,
           steps = 124,
           onValueChange = { viewModel.updateGenerationParams(genParams.copy(maxTokens = it.toInt())) }
         )
+        if (!isSimpleMode) {
+          ParamSlider(
+            label = AppStrings.genRepeatPenalty(lang),
+            valueText = String.format(Locale.US, "%.2f", genParams.repeatPenalty),
+            value = genParams.repeatPenalty,
+            range = 1f..2f,
+            onValueChange = { viewModel.updateGenerationParams(genParams.copy(repeatPenalty = it)) }
+          )
+        }
         ParamSlider(
-          label = AppStrings.genRepeatPenalty(uiState.appLanguage),
-          valueText = String.format(java.util.Locale.US, "%.2f", genParams.repeatPenalty),
-          value = genParams.repeatPenalty,
-          range = 1f..2f,
-          onValueChange = { viewModel.updateGenerationParams(genParams.copy(repeatPenalty = it)) }
-        )
-        ParamSlider(
-          label = AppStrings.genContext(uiState.appLanguage),
+          label = AppStrings.genContext(lang),
           valueText = genParams.contextTokens.toString(),
           value = genParams.contextTokens.toFloat(),
           range = 512f..8192f,
@@ -304,239 +297,327 @@ fun SettingsHubScreen(
           onValueChange = { viewModel.updateGenerationParams(genParams.copy(contextTokens = it.toInt())) }
         )
         ParamSlider(
-          label = AppStrings.genThreads(uiState.appLanguage),
+          label = AppStrings.genThreads(lang),
           valueText = genParams.threads.toString(),
           value = genParams.threads.toFloat(),
           range = 1f..8f,
           steps = 6,
           onValueChange = { viewModel.updateGenerationParams(genParams.copy(threads = it.toInt())) }
         )
-        ParamSlider(
-          label = AppStrings.genPromptThreads(uiState.appLanguage),
-          valueText = genParams.promptThreads.toString(),
-          value = genParams.promptThreads.toFloat(),
-          range = 1f..8f,
-          steps = 6,
-          onValueChange = { viewModel.updateGenerationParams(genParams.copy(promptThreads = it.toInt())) }
-        )
+        if (!isSimpleMode) {
+          ParamSlider(
+            label = AppStrings.genPromptThreads(lang),
+            valueText = genParams.promptThreads.toString(),
+            value = genParams.promptThreads.toFloat(),
+            range = 1f..8f,
+            steps = 6,
+            onValueChange = { viewModel.updateGenerationParams(genParams.copy(promptThreads = it.toInt())) }
+          )
 
-        Spacer(modifier = Modifier.height(6.dp))
+          Spacer(modifier = Modifier.height(6.dp))
 
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = AppStrings.genKvCacheQ8(lang),
+              color = TextSecondary,
+              fontSize = 11.5.sp,
+              modifier = Modifier.weight(1f)
+            )
+            Switch(
+              checked = genParams.kvCacheQuantized,
+              onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(kvCacheQuantized = it)) },
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = BackgroundPitchBlack,
+                checkedTrackColor = TurboActiveGreen,
+                uncheckedThumbColor = TextTertiary,
+                uncheckedTrackColor = SurfaceCardBorder
+              ),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("kv_cache_q8_switch")
+            )
+          }
+
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = AppStrings.genBigCorePinning(lang),
+              color = TextSecondary,
+              fontSize = 11.5.sp,
+              modifier = Modifier.weight(1f)
+            )
+            Switch(
+              checked = genParams.bigCorePinning,
+              onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(bigCorePinning = it)) },
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = BackgroundPitchBlack,
+                checkedTrackColor = NeonPinkPrimary,
+                uncheckedThumbColor = TextTertiary,
+                uncheckedTrackColor = SurfaceCardBorder
+              ),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("big_core_pinning_switch")
+            )
+          }
+        } else {
+          Spacer(modifier = Modifier.height(4.dp))
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(BackgroundPitchBlack)
+              .border(1.dp, SurfaceCardBorder, RoundedCornerShape(10.dp))
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+          ) {
+            Text(
+              text = if (isFa) {
+                "حالت ساده فعال است (Top-p ${String.format(Locale.US, "%.2f", genParams.topP)} • KV Q8: ${if (genParams.kvCacheQuantized) "فعال" else "خاموش"} • قفل هسته: ${if (genParams.bigCorePinning) "فعال" else "خاموش"}). برای کنترل‌های دقیق‌تر، حالت متعادل یا پیشرفته را انتخاب کنید."
+              } else {
+                "Simple Mode active (Top-p ${String.format(Locale.US, "%.2f", genParams.topP)} • KV Q8: ${if (genParams.kvCacheQuantized) "On" else "Off"} • Pinning: ${if (genParams.bigCorePinning) "On" else "Off"}). Switch to Balanced or Advanced below for all knobs."
+              },
+              color = TextTertiary,
+              fontSize = 10.5.sp,
+              lineHeight = 15.sp
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Button(
+          onClick = { viewModel.resetGenerationParams() },
+          colors = ButtonDefaults.buttonColors(containerColor = BackgroundPitchBlack),
+          border = BorderStroke(1.dp, SurfaceCardBorder),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("reset_generation_params")
+        ) {
+          Icon(Icons.Default.CleaningServices, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(AppStrings.genReset(lang), color = TextPrimary, fontSize = 12.sp)
+        }
+      }
+
+      // Offline Test UI Badge Card
+      StudioCard(
+        borderColor = if (uiState.airplaneModeTestEnabled) TurboActiveGreen else SurfaceCardBorder
+      ) {
         Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text(
-            text = AppStrings.genKvCacheQ8(uiState.appLanguage),
-            color = TextSecondary,
-            fontSize = 11.5.sp,
-            modifier = Modifier.weight(1f)
-          )
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Box(
+              modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (uiState.airplaneModeTestEnabled) TurboActiveGreen.copy(alpha = 0.2f) else NeonPinkPrimary.copy(alpha = 0.15f)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                Icons.Default.AirplanemodeActive,
+                contentDescription = null,
+                tint = if (uiState.airplaneModeTestEnabled) TurboActiveGreen else NeonPinkPrimary,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Text(
+                text = AppStrings.airplaneModeTest(lang),
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = when {
+                  uiState.airplaneModeTestEnabled && isFa ->
+                    "این فقط نشانگر رابط کاربری است؛ تنظیمات شبکه یا حالت هواپیمای سیستم را تغییر نمی‌دهد."
+                  uiState.airplaneModeTestEnabled ->
+                    "UI badge active only; system radio and airplane mode remain untouched."
+                  isFa ->
+                    "برای آزمون واقعی آفلاین، حالت هواپیما را از تنظیمات Android فعال و مدل را اجرا کنید."
+                  else ->
+                    "To verify zero-network execution, enable Airplane Mode in Android Settings and run a model."
+                },
+                color = TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+              )
+            }
+          }
+
           Switch(
-            checked = genParams.kvCacheQuantized,
-            onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(kvCacheQuantized = it)) },
+            checked = uiState.airplaneModeTestEnabled,
+            onCheckedChange = { viewModel.toggleAirplaneModeTest() },
             colors = SwitchDefaults.colors(
               checkedThumbColor = BackgroundPitchBlack,
               checkedTrackColor = TurboActiveGreen,
               uncheckedThumbColor = TextTertiary,
               uncheckedTrackColor = SurfaceCardBorder
             ),
-            modifier = Modifier.testTag("kv_cache_q8_switch")
-          )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = AppStrings.genBigCorePinning(uiState.appLanguage),
-            color = TextSecondary,
-            fontSize = 11.5.sp,
-            modifier = Modifier.weight(1f)
-          )
-          Switch(
-            checked = genParams.bigCorePinning,
-            onCheckedChange = { viewModel.updateGenerationParams(genParams.copy(bigCorePinning = it)) },
-            colors = SwitchDefaults.colors(
-              checkedThumbColor = BackgroundPitchBlack,
-              checkedTrackColor = NeonPinkPrimary,
-              uncheckedThumbColor = TextTertiary,
-              uncheckedTrackColor = SurfaceCardBorder
-            ),
-            modifier = Modifier.testTag("big_core_pinning_switch")
-          )
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Button(
-          onClick = { viewModel.resetGenerationParams() },
-          colors = ButtonDefaults.buttonColors(containerColor = BackgroundPitchBlack),
-          border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder),
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("reset_generation_params")
-        ) {
-          Icon(Icons.Default.CleaningServices, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(AppStrings.genReset(uiState.appLanguage), color = TextPrimary, fontSize = 12.sp)
-        }
-      }
-    }
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // Airplane Mode Test Card
-    Card(
-      modifier = Modifier.fillMaxWidth(),
-      colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-      border = androidx.compose.foundation.BorderStroke(1.dp, if (uiState.airplaneModeTestEnabled) TurboActiveGreen else SurfaceCardBorder),
-      shape = RoundedCornerShape(14.dp)
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-          Box(
             modifier = Modifier
-              .size(38.dp)
-              .clip(CircleShape)
-              .background(if (uiState.airplaneModeTestEnabled) TurboActiveGreen.copy(alpha = 0.2f) else NeonPinkPrimary.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-          ) {
-            Icon(
-              Icons.Default.AirplanemodeActive,
-              contentDescription = null,
-              tint = if (uiState.airplaneModeTestEnabled) TurboActiveGreen else NeonPinkPrimary,
-              modifier = Modifier.size(20.dp)
-            )
-          }
-          Spacer(modifier = Modifier.width(10.dp))
-          Column {
-            Text(text = "نشانگر تست آفلاین", color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            Text(
-              text = if (uiState.airplaneModeTestEnabled) "این فقط نشانگر رابط کاربری است؛ شبکه و حالت هواپیما را تغییر نمی‌دهد." else "برای آزمون واقعی، حالت هواپیما را از تنظیمات Android فعال و سپس مدل را اجرا کنید.",
-              color = TextSecondary,
-              fontSize = 11.sp
-            )
-          }
+              .minimumInteractiveComponentSize()
+              .testTag("airplane_mode_switch")
+          )
         }
+      }
 
-        Switch(
-          checked = uiState.airplaneModeTestEnabled,
-          onCheckedChange = { viewModel.toggleAirplaneModeTest() },
-          colors = SwitchDefaults.colors(
-            checkedThumbColor = BackgroundPitchBlack,
-            checkedTrackColor = TurboActiveGreen,
-            uncheckedThumbColor = TextTertiary,
-            uncheckedTrackColor = SurfaceCardBorder
-          ),
-          modifier = Modifier.testTag("airplane_mode_switch")
+      // User Control Density
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = AppStrings.userLevel(lang),
+          color = TextPink,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Bold
         )
-      }
-    }
 
-    Spacer(modifier = Modifier.height(14.dp))
+        val userModes = if (isFa) {
+          listOf(
+            Triple("SIMPLE", "حالت ساده", "نمایش کنترل‌های پایه و وضعیت واقعی دستگاه."),
+            Triple("BALANCED", "حالت متعادل (پیش‌فرض)", "پروفایل محافظه‌کارانهٔ مصرف و منابع برنامه."),
+            Triple("ADVANCED", "حالت پیشرفته", "نمایش جزئیات بیشتر و کنترل پارامترهای فنی.")
+          )
+        } else {
+          listOf(
+            Triple("SIMPLE", "Simple Mode", "Essential controls and clean device status."),
+            Triple("BALANCED", "Balanced Mode (Default)", "Conservative defaults tuned for daily mobile inference."),
+            Triple("ADVANCED", "Advanced Mode", "Expose deeper hardware telemetry and tuning controls.")
+          )
+        }
 
-    // User Experience Level
-    Text(text = "سطح تجربه کاربری (User Experience Mode):", color = TextPink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-    Spacer(modifier = Modifier.height(6.dp))
-
-    val userModes = listOf(
-      Triple("SIMPLE", "حالت ساده", "نمایش کنترل‌های پایه و وضعیت واقعی دستگاه."),
-      Triple("BALANCED", "حالت متعادل (پیش‌فرض)", "پروفایل محافظه‌کارانهٔ مصرف و منابع برنامه."),
-      Triple("ADVANCED", "حالت پیشرفته", "نمایش جزئیات بیشتر؛ کنترل کلاک یا pinning سخت‌افزاری در اختیار برنامه نیست.")
-    )
-
-    userModes.forEach { (modeKey, title, desc) ->
-      val isSelected = uiState.userModeLevel == modeKey
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(vertical = 4.dp)
-          .clip(RoundedCornerShape(10.dp))
-          .background(if (isSelected) NeonPinkContainer else SurfaceCard)
-          .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(10.dp))
-          .clickable { viewModel.setUserModeLevel(modeKey) }
-          .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(text = title, color = if (isSelected) NeonPinkLight else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-          Text(text = desc, color = TextSecondary, fontSize = 11.sp)
+        userModes.forEach { (modeKey, title, desc) ->
+          val isSelected = uiState.userModeLevel == modeKey
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(if (isSelected) NeonPinkContainer else SurfaceCard)
+              .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(12.dp))
+              .clickable { viewModel.setUserModeLevel(modeKey) }
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = title,
+                color = if (isSelected) NeonPinkLight else TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = desc,
+                color = TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+              )
+            }
+            if (isSelected) {
+              Spacer(modifier = Modifier.width(8.dp))
+              StudioPillBadge(text = if (isFa) "فعال" else "Active", accent = NeonPinkPrimary)
+            }
+          }
         }
       }
-    }
 
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // Network Firewall Guard Banner
-    Card(
-      modifier = Modifier.fillMaxWidth(),
-      colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-      border = androidx.compose.foundation.BorderStroke(1.dp, TurboActiveGreen.copy(alpha = 0.5f)),
-      shape = RoundedCornerShape(14.dp)
-    ) {
-      Column(modifier = Modifier.padding(14.dp)) {
+      // Network Firewall / Local Privacy Card
+      StudioCard(borderColor = TurboActiveGreen.copy(alpha = 0.5f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Default.Security, contentDescription = null, tint = TurboActiveGreen, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(text = "دیواره آتش شبکه (Network Firewall Guard)", color = TurboActiveGreen, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = AppStrings.securityGuaranteesTitle(lang),
+            color = TurboActiveGreen,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+          )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-          text = "موتورهای استنتاج محلی هیچ‌گونه API راه دور، URL یا تله‌متری مخفی ندارند. داده‌های متنی، تصاویر و اسناد شما در دیتابیس داخلی گوشی باقی می‌مانند.",
+          text = if (isFa) {
+            "موتورهای استنتاج محلی هیچ‌گونه API راه دور، URL یا تله‌متری مخفی ندارند. داده‌های متنی، تصاویر و اسناد شما فقط در دیتابیس داخلی گوشی باقی می‌مانند."
+          } else {
+            "Local inference engines make zero remote API calls and collect no hidden telemetry. Your prompts, files, and chats stay strictly on your device."
+          },
           color = TextSecondary,
           fontSize = 11.5.sp,
           lineHeight = 17.sp
         )
       }
-    }
 
-    Spacer(modifier = Modifier.height(14.dp))
+      // Storage and Cache Cleanup
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = if (isFa) "مدیریت کش و حافظه" else "Cache & Index Maintenance",
+          color = TextPink,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Bold
+        )
 
-    // Storage and Cache Cleanup
-    Text(text = "مدیریت کش و حافظه:", color = TextPink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-    Spacer(modifier = Modifier.height(6.dp))
-
-    Button(
-      onClick = {
-        viewModel.clearRagIndex()
-        Toast.makeText(context, "تمام فایل‌های موقت و کش‌های وکتور با موفقیت پاک شدند", Toast.LENGTH_SHORT).show()
-      },
-      colors = ButtonDefaults.buttonColors(containerColor = SurfaceCard),
-      border = androidx.compose.foundation.BorderStroke(1.dp, SurfaceCardBorder),
-      shape = RoundedCornerShape(10.dp),
-      modifier = Modifier.fillMaxWidth()
-    ) {
-      Icon(Icons.Default.CleaningServices, contentDescription = null, tint = NeonPinkLight)
-      Spacer(modifier = Modifier.width(8.dp))
-      Text("پاکسازی کش‌های موقت و وکتورهای RAG", color = TextPrimary, fontSize = 12.5.sp)
-    }
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    // About box
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .background(SurfaceCard)
-        .padding(12.dp)
-    ) {
-      Column {
-        Text(text = "Sali-Localo • مدیریت مدل‌های محلی", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-        Text(text = "پروفایل سخت‌افزار از اطلاعاتی ساخته می‌شود که Android واقعاً گزارش می‌کند.", color = TextSecondary, fontSize = 11.sp)
-        Text(text = "پشتیبانی از inference به runtime و فایل مدل معتبر نصب‌شده وابسته است.", color = TextTertiary, fontSize = 10.5.sp)
+        Button(
+          onClick = {
+            viewModel.clearRagIndex()
+            Toast.makeText(
+              context,
+              if (isFa) "تمام فایل‌های موقت و ایندکس RAG پاک شدند" else "Temporary files and local RAG index cleared",
+              Toast.LENGTH_SHORT
+            ).show()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = SurfaceCard),
+          border = BorderStroke(1.dp, SurfaceCardBorder),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+        ) {
+          Icon(Icons.Default.CleaningServices, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(AppStrings.clearCache(lang), color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        }
       }
+
+      // About Footer Card
+      StudioCard(contentPadding = 12.dp) {
+        Text(
+          text = "Sali-Localo • ${if (isFa) "مدیریت مدل‌های محلی" else "Offline AI Workstation"}",
+          color = TextPrimary,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+          fontFamily = SaliBrandFontFamily
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+          text = if (isFa) {
+            "پروفایل سخت‌افزار از داده‌های واقعی گزارش‌شده توسط Android ساخته می‌شود و استنتاج به مدل GGUF بارگذاری‌شده وابسته است."
+          } else {
+            "Hardware telemetry reflects live Android readings, and inference depends on a valid local GGUF model."
+          },
+          color = TextSecondary,
+          fontSize = 11.sp,
+          lineHeight = 16.sp
+        )
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
     }
   }
 }
@@ -550,17 +631,20 @@ private fun ParamSlider(
   onValueChange: (Float) -> Unit,
   steps: Int = 0
 ) {
-  Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+  Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
     ) {
       Text(text = label, color = TextSecondary, fontSize = 11.5.sp)
       Text(
         text = valueText,
         color = NeonPinkLight,
         fontSize = 11.5.sp,
-        fontWeight = FontWeight.Bold
+        fontWeight = FontWeight.Bold,
+        fontFamily = SaliMonoFontFamily,
+        style = TextStyle(fontFeatureSettings = "tnum")
       )
     }
     Slider(
@@ -575,7 +659,7 @@ private fun ParamSlider(
       ),
       modifier = Modifier
         .fillMaxWidth()
-        .height(28.dp)
+        .heightIn(min = 36.dp)
     )
   }
 }

@@ -3,9 +3,9 @@ package com.example.ui.components
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,8 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,8 +32,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,25 +50,32 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.core.translation.OfflineTranslator
 import com.example.data.ChatMessageEntity
-import com.example.ui.theme.BackgroundPitchBlack
+import com.example.ui.theme.BrandAccentBrush
 import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliMonoFontFamily
+import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
+import com.example.ui.theme.SurfaceHighlightBorder
 import com.example.ui.theme.SurfaceObsidianElevated
-import com.example.ui.theme.TextPink
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TurboActiveGreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun MessageBubble(
@@ -82,6 +92,14 @@ fun MessageBubble(
   var isTranslating by remember { mutableStateOf(false) }
   var translatedPersianText by remember { mutableStateOf<String?>(null) }
   var showTranslation by remember { mutableStateOf(false) }
+  var copiedMessage by remember { mutableStateOf(false) }
+
+  LaunchedEffect(copiedMessage) {
+    if (copiedMessage) {
+      delay(1500)
+      copiedMessage = false
+    }
+  }
 
   Column(
     modifier = modifier
@@ -90,13 +108,16 @@ fun MessageBubble(
     horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
   ) {
     if (isUser) {
-      // User Message Box (Dark Pink / Cyber style)
       Column(
         modifier = Modifier
-          .widthIn(max = 340.dp)
-          .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
+          .widthIn(max = 360.dp)
+          .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp))
           .background(NeonPinkContainer)
-          .border(1.dp, NeonPinkPrimary.copy(alpha = 0.4f), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
+          .border(
+            1.dp,
+            NeonPinkPrimary.copy(alpha = 0.42f),
+            RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp)
+          )
           .padding(horizontal = 14.dp, vertical = 10.dp)
       ) {
         if (!message.attachmentsJson.isNullOrEmpty()) {
@@ -108,9 +129,10 @@ fun MessageBubble(
               val name = tokens[1]
               val size = tokens.getOrNull(2) ?: ""
               Text(
-                text = "📎 [$cat] $name ($size)",
+                text = "[$cat] $name ($size)",
                 color = NeonPinkPrimary,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
+                fontFamily = SaliMonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 4.dp)
               )
@@ -126,44 +148,47 @@ fun MessageBubble(
         )
       }
     } else {
-      // Assistant DeepSeek / ChatGPT Style Message
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
       ) {
-        // AI Neon Brain Avatar
         Box(
           modifier = Modifier
             .size(32.dp)
             .clip(CircleShape)
             .background(SurfaceObsidianElevated)
-            .border(1.dp, NeonPinkPrimary.copy(alpha = 0.5f), CircleShape),
+            .border(1.dp, BrandAccentBrush, CircleShape),
           contentAlignment = Alignment.Center
         ) {
           Icon(
             imageVector = Icons.Default.AutoAwesome,
-            contentDescription = "Sali-Localo AI",
+            contentDescription = AppStrings.assistantRoleLabel(currentLanguage),
             tint = NeonPinkPrimary,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(16.dp)
           )
         }
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-          // Thinking Process Card (if model logged reasoning thoughts)
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceCard.copy(alpha = 0.72f))
+            .border(1.dp, SurfaceHighlightBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
           if (!message.thinkingContent.isNullOrEmpty()) {
             ThinkingProcessCard(
               thinkingText = message.thinkingContent,
               isStreaming = false,
               durationMs = message.thinkingDurationMs,
               tokensPerSec = message.tokensPerSecond,
+              currentLanguage = currentLanguage,
               modifier = Modifier.padding(bottom = 10.dp)
             )
           }
 
-          // Generated Image Display (if any). The disk probe is memoised: doing a
-          // File.exists() inside composition costs the UI thread on every pass.
           val generatedImage = remember(message.imageResultUri) {
             message.imageResultUri?.takeIf { it.isNotEmpty() }?.let { path ->
               File(path).takeIf { it.exists() }
@@ -172,49 +197,53 @@ fun MessageBubble(
           if (generatedImage != null) {
             AsyncImage(
               model = generatedImage,
-              contentDescription = "تصویر تولید شده با هوش مصنوعی آفلاین",
+              contentDescription = if (currentLanguage == AppLanguage.FA) "تصویر محلی تولیدشده" else "Locally rendered artwork",
               contentScale = ContentScale.Crop,
               modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
+                .height(260.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, NeonPinkPrimary.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                .border(1.dp, NeonPinkPrimary.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
             )
             Spacer(modifier = Modifier.height(10.dp))
           }
 
-          // Rendered Markdown Content, selectable so a single paragraph can be
-          // copied without reaching for the footer actions.
           SelectionContainer {
-            MarkdownContent(rawText = message.content)
+            MarkdownContent(
+              rawText = message.content,
+              currentLanguage = currentLanguage
+            )
           }
 
-          // Footer Action Bar (Copy & Share)
+          // Footer Action Bar with full >= 48dp touch targets
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(top = 8.dp),
+              .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start
           ) {
             IconButton(
               onClick = {
                 clipboardManager.setText(AnnotatedString(message.content))
-                Toast.makeText(context, "متن در حافظه کپی شد", Toast.LENGTH_SHORT).show()
+                copiedMessage = true
+                Toast.makeText(
+                  context,
+                  if (currentLanguage == AppLanguage.FA) "متن در حافظه کپی شد" else "Copied to clipboard",
+                  Toast.LENGTH_SHORT
+                ).show()
               },
               modifier = Modifier
-                .size(28.dp)
+                .minimumInteractiveComponentSize()
                 .testTag("copy_message_button")
             ) {
               Icon(
-                imageVector = Icons.Default.ContentCopy,
-                contentDescription = "کپی",
-                tint = TextSecondary,
-                modifier = Modifier.size(15.dp)
+                imageVector = if (copiedMessage) Icons.Default.Check else Icons.Default.ContentCopy,
+                contentDescription = AppStrings.copyText(currentLanguage),
+                tint = if (copiedMessage) TurboActiveGreen else TextSecondary,
+                modifier = Modifier.size(16.dp)
               )
             }
-
-            Spacer(modifier = Modifier.width(6.dp))
 
             IconButton(
               onClick = {
@@ -223,23 +252,23 @@ fun MessageBubble(
                   putExtra(Intent.EXTRA_TEXT, message.content)
                   type = "text/plain"
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "اشتراک‌گذاری پاسخ هوش مصنوعی"))
+                val title = if (currentLanguage == AppLanguage.FA) "اشتراک‌گذاری پاسخ" else "Share response"
+                context.startActivity(Intent.createChooser(sendIntent, title))
               },
               modifier = Modifier
-                .size(28.dp)
+                .minimumInteractiveComponentSize()
                 .testTag("share_message_button")
             ) {
               Icon(
                 imageVector = Icons.Default.Share,
-                contentDescription = "اشتراک‌گذاری",
+                contentDescription = if (currentLanguage == AppLanguage.FA) "اشتراک‌گذاری" else "Share",
                 tint = TextSecondary,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
               )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
-            // 🌐 Translate to Persian Button (Prominent in English mode)
             Surface(
               onClick = {
                 if (translatedPersianText == null) {
@@ -253,18 +282,19 @@ fun MessageBubble(
                   showTranslation = !showTranslation
                 }
               },
-              shape = RoundedCornerShape(12.dp),
+              shape = RoundedCornerShape(999.dp),
               color = if (showTranslation) NeonPinkContainer else SurfaceObsidianElevated,
-              border = androidx.compose.foundation.BorderStroke(
+              border = BorderStroke(
                 1.dp,
-                if (currentLanguage == AppLanguage.EN || showTranslation) NeonPinkPrimary else SurfaceCardBorder
+                if (currentLanguage == AppLanguage.EN || showTranslation) NeonPinkPrimary.copy(alpha = 0.7f) else SurfaceCardBorder
               ),
               modifier = Modifier
-                .height(28.dp)
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 34.dp)
                 .testTag("translate_to_persian_button")
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 if (isTranslating) {
@@ -273,18 +303,26 @@ fun MessageBubble(
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(12.dp)
                   )
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Text(text = "در حال ترجمه...", color = NeonPinkLight, fontSize = 10.5.sp)
+                  Spacer(modifier = Modifier.width(5.dp))
+                  Text(
+                    text = if (currentLanguage == AppLanguage.FA) "در حال ترجمه..." else "Translating...",
+                    color = NeonPinkLight,
+                    fontSize = 10.5.sp
+                  )
                 } else {
                   Icon(
                     imageVector = Icons.Default.Translate,
-                    contentDescription = "ترجمه به فارسی",
+                    contentDescription = AppStrings.translateToPersian(currentLanguage),
                     tint = if (showTranslation || currentLanguage == AppLanguage.EN) NeonPinkPrimary else TextSecondary,
                     modifier = Modifier.size(13.dp)
                   )
-                  Spacer(modifier = Modifier.width(4.dp))
+                  Spacer(modifier = Modifier.width(5.dp))
                   Text(
-                    text = if (showTranslation) "بستن ترجمه 🇮🇷" else "ترجمه فارسی 🇮🇷",
+                    text = if (showTranslation) {
+                      if (currentLanguage == AppLanguage.FA) "بستن ترجمه" else "Hide FA"
+                    } else {
+                      if (currentLanguage == AppLanguage.FA) "ترجمه فارسی" else "Persian"
+                    },
                     color = if (showTranslation || currentLanguage == AppLanguage.EN) NeonPinkLight else TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
@@ -294,25 +332,24 @@ fun MessageBubble(
             }
 
             if (message.tokensPerSecond > 0f) {
-              Spacer(modifier = Modifier.width(10.dp))
-              Text(
-                text = "${message.tokensPerSecond} t/s",
-                color = TextSecondary,
-                fontSize = 11.sp
+              Spacer(modifier = Modifier.weight(1f))
+              StudioPillBadge(
+                text = String.format(Locale.US, "%.1f t/s", message.tokensPerSecond),
+                accent = TurboActiveGreen,
+                monospace = true
               )
             }
           }
 
-          // 🇮🇷 Persian Translation Output Card
           AnimatedVisibility(visible = showTranslation && !translatedPersianText.isNullOrEmpty()) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
               Box(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(top = 10.dp)
+                  .padding(top = 8.dp)
                   .clip(RoundedCornerShape(12.dp))
                   .background(SurfaceObsidianElevated)
-                  .border(1.dp, NeonPinkPrimary.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                  .border(1.dp, NeonPinkPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                   .padding(12.dp)
                   .testTag("translated_persian_card")
               ) {
@@ -322,32 +359,31 @@ fun MessageBubble(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                   ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                      Text("🇮🇷", fontSize = 13.sp)
-                      Spacer(modifier = Modifier.width(6.dp))
-                      Text(
-                        text = "ترجمه دقیق و روان به فارسی",
-                        color = NeonPinkLight,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                      )
-                    }
+                    Text(
+                      text = AppStrings.translationResultTitle(currentLanguage),
+                      color = NeonPinkLight,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold
+                    )
                     IconButton(
                       onClick = {
                         clipboardManager.setText(AnnotatedString(translatedPersianText ?: ""))
-                        Toast.makeText(context, "ترجمه فارسی کپی شد", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                          context,
+                          if (currentLanguage == AppLanguage.FA) "ترجمه کپی شد" else "Translation copied",
+                          Toast.LENGTH_SHORT
+                        ).show()
                       },
-                      modifier = Modifier.size(24.dp)
+                      modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                       Icon(
                         Icons.Default.ContentCopy,
-                        contentDescription = "کپی ترجمه",
+                        contentDescription = AppStrings.copyText(currentLanguage),
                         tint = TextSecondary,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                       )
                     }
                   }
-                  Spacer(modifier = Modifier.height(6.dp))
                   Text(
                     text = translatedPersianText ?: "",
                     color = TextPrimary,

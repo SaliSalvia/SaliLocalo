@@ -1,28 +1,26 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -35,6 +33,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,20 +44,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.gguf.LoadedSlotInfo
+import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.BackgroundPitchBlack
 import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
 import com.example.ui.theme.SurfaceObsidianElevated
 import com.example.ui.theme.TextPink
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TurboActiveGreen
 
 @Composable
 fun ModelManagerDialog(
@@ -67,15 +71,16 @@ fun ModelManagerDialog(
   onDismiss: () -> Unit,
   onPickGgufFile: (targetSlot: String) -> Unit,
   onSelectTextPreset: (name: String, arch: String, quant: String, size: String) -> Unit,
-  onSelectImagePreset: (name: String, quant: String, size: String) -> Unit
+  onSelectImagePreset: (name: String, quant: String, size: String) -> Unit,
+  currentLanguage: AppLanguage = AppLanguage.FA
 ) {
-  var selectedTab by remember { mutableStateOf(0) } // 0 = Text LLM, 1 = Image Gen
+  var selectedTab by remember { mutableStateOf(0) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
     confirmButton = {
       TextButton(onClick = onDismiss) {
-        Text("بستن", color = NeonPinkPrimary)
+        Text(AppStrings.closeDialogDesc(currentLanguage), color = NeonPinkPrimary)
       }
     },
     title = {
@@ -84,23 +89,31 @@ fun ModelManagerDialog(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
           Icon(
             imageVector = Icons.Default.Memory,
             contentDescription = null,
             tint = NeonPinkPrimary,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(22.dp)
           )
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = "مدیریت اسلات‌های هوش مصنوعی (GGUF)",
+            text = AppStrings.activeSlotsTitle(currentLanguage),
             color = TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 16.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
-        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-          Icon(Icons.Default.Close, contentDescription = "بستن", tint = TextSecondary)
+        IconButton(
+          onClick = onDismiss,
+          modifier = Modifier.minimumInteractiveComponentSize()
+        ) {
+          Icon(Icons.Default.Close, contentDescription = AppStrings.closeDialogDesc(currentLanguage), tint = TextSecondary)
         }
       }
     },
@@ -111,15 +124,18 @@ fun ModelManagerDialog(
           .verticalScroll(rememberScrollState())
       ) {
         Text(
-          text = "قابلیت اجرای همزمان ۲ مدل آفلاین در حافظه گوشی: یک مدل متنی استدلالی و یک مدل تصویرساز.",
+          text = if (currentLanguage == AppLanguage.FA) {
+            "مدل متنی GGUF به‌صورت واقعی با llama.cpp اجرا می‌شود. بخش تصویرساز در این نسخه فقط پیش‌نمایش رویه‌ای محلی است."
+          } else {
+            "Text/Vision GGUF runs natively on llama.cpp. The image slot is currently procedural preview only."
+          },
           color = TextSecondary,
-          fontSize = 12.5.sp,
+          fontSize = 12.sp,
           lineHeight = 18.sp
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Tabs
         TabRow(
           selectedTabIndex = selectedTab,
           containerColor = SurfaceObsidianElevated,
@@ -128,23 +144,36 @@ fun ModelManagerDialog(
           Tab(
             selected = selectedTab == 0,
             onClick = { selectedTab = 0 },
-            text = { Text("اسلات ۱: مدل متنی", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            text = {
+              Text(
+                text = AppStrings.slotA(currentLanguage),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+              )
+            }
           )
           Tab(
             selected = selectedTab == 1,
             onClick = { selectedTab = 1 },
-            text = { Text("اسلات ۲: تصویرساز", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            text = {
+              Text(
+                text = AppStrings.slotB(currentLanguage),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+              )
+            }
           )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
         if (selectedTab == 0) {
-          // Slot 1 (Text LLM)
           Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, if (textSlot.isLoaded) TurboActiveGreen.copy(alpha = 0.5f) else SurfaceCardBorder),
             shape = RoundedCornerShape(12.dp)
           ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -154,55 +183,58 @@ fun ModelManagerDialog(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
-                  text = "مدل فعال متنی",
+                  text = if (currentLanguage == AppLanguage.FA) "اسلات متنی (llama.cpp)" else "Text Slot (llama.cpp)",
                   color = NeonPinkLight,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.Bold
                 )
-                Box(
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(NeonPinkContainer)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                  Text(text = "فعال در RAM", color = NeonPinkPrimary, fontSize = 10.5.sp)
-                }
+                StudioPillBadge(
+                  text = if (textSlot.isLoaded) AppStrings.activeInRamBadge(currentLanguage) else AppStrings.noModelLoadedBadge(currentLanguage),
+                  accent = if (textSlot.isLoaded) TurboActiveGreen else AccentAmber,
+                  showDot = true
+                )
               }
 
               Spacer(modifier = Modifier.height(6.dp))
               Text(
                 text = textSlot.modelName,
                 color = TextPrimary,
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = "کوانتیزاسیون: ${textSlot.quantization} • معماری: ${textSlot.architecture} • حجم: ${textSlot.sizeFormatted}",
+                text = "${textSlot.quantization} • ${textSlot.architecture} • ${textSlot.sizeFormatted}",
                 color = TextSecondary,
-                fontSize = 11.5.sp
+                fontSize = 11.5.sp,
+                fontFamily = SaliMonoFontFamily
               )
             }
           }
 
           Spacer(modifier = Modifier.height(12.dp))
 
-          // Import Button
           Button(
             onClick = { onPickGgufFile("TEXT") },
             modifier = Modifier
               .fillMaxWidth()
+              .heightIn(min = 48.dp)
               .testTag("import_text_gguf_button"),
             colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
-            shape = RoundedCornerShape(10.dp)
+            shape = RoundedCornerShape(12.dp)
           ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.Add, contentDescription = null, tint = BackgroundPitchBlack, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("بارگذاری فایل .gguf از حافظه گوشی (متنی)", fontSize = 13.sp)
+            Text(
+              text = if (currentLanguage == AppLanguage.FA) "انتخاب فایل .gguf از حافظه گوشی" else "Pick .gguf model file",
+              color = BackgroundPitchBlack,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold
+            )
           }
 
           Spacer(modifier = Modifier.height(14.dp))
           Text(
-            text = "انتخاب از مدل‌های استاندارد بهینه:",
+            text = AppStrings.catalogPresetsSection(currentLanguage),
             color = TextPink,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
@@ -210,42 +242,42 @@ fun ModelManagerDialog(
           Spacer(modifier = Modifier.height(6.dp))
 
           val textPresets = listOf(
-            Triple("DeepSeek-R1-Distill-Qwen (7B)", "Q4_K_M", "4.2 GB"),
-            Triple("Qwen2.5-7B-Instruct (High Quality)", "Q4_K_M", "4.4 GB"),
+            Triple("Qwen2.5-3B-Instruct (Helio Smooth)", "Q4_K_M", "1.9 GB"),
             Triple("Llama-3.2-3B-Instruct (Fast Mobile)", "Q4_K_M", "1.9 GB"),
+            Triple("DeepSeek-R1-Distill-Qwen (7B)", "Q4_K_M", "4.2 GB"),
             Triple("Gemma-2-2B-IT (Ultra Lightweight)", "Q4_0", "1.4 GB"),
-            Triple("Mistral-7B-Instruct-v0.3", "Q4_K_M", "4.1 GB")
+            Triple("Qwen2.5-7B-Instruct (8/12GB RAM)", "Q4_K_M", "4.4 GB")
           )
 
           for (p in textPresets) {
-            val isCurrent = textSlot.modelName.contains(p.first.substringBefore(" "))
+            val isCurrent = textSlot.isLoaded && textSlot.modelName.contains(p.first.substringBefore(" "))
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(if (isCurrent) NeonPinkContainer else SurfaceCard)
-                .border(1.dp, if (isCurrent) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(8.dp))
+                .border(1.dp, if (isCurrent) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(10.dp))
                 .clickable { onSelectTextPreset(p.first, "qwen2", p.second, p.third) }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Column {
+              Column(modifier = Modifier.weight(1f)) {
                 Text(text = p.first, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(text = "${p.second} • ${p.third}", color = TextSecondary, fontSize = 10.5.sp)
+                Text(text = "${p.second} • ${p.third}", color = TextSecondary, fontSize = 10.5.sp, fontFamily = SaliMonoFontFamily)
               }
               if (isCurrent) {
-                Icon(Icons.Default.Check, contentDescription = "فعال", tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Check, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
               }
             }
           }
         } else {
-          // Slot 2 (Image Generator)
           Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(12.dp)
           ) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -255,55 +287,58 @@ fun ModelManagerDialog(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
-                  text = "مدل فعال تصویرساز آفلاین",
+                  text = AppStrings.slotB(currentLanguage),
                   color = NeonPinkLight,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.Bold
                 )
-                Box(
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(NeonPinkContainer)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                  Text(text = "آماده سنتز محلی", color = NeonPinkPrimary, fontSize = 10.5.sp)
-                }
+                StudioPillBadge(
+                  text = if (currentLanguage == AppLanguage.FA) "فقط پیش‌نمایش" else "Preview Only",
+                  accent = AccentAmber
+                )
               }
 
               Spacer(modifier = Modifier.height(6.dp))
               Text(
                 text = imageSlot.modelName,
                 color = TextPrimary,
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = "کوانتیزاسیون: ${imageSlot.quantization} • معماری Diffusion • حجم: ${imageSlot.sizeFormatted}",
+                text = "${imageSlot.quantization} • ${imageSlot.sizeFormatted}",
                 color = TextSecondary,
-                fontSize = 11.5.sp
+                fontSize = 11.5.sp,
+                fontFamily = SaliMonoFontFamily
               )
             }
           }
 
           Spacer(modifier = Modifier.height(12.dp))
 
-          // Import Button
           Button(
             onClick = { onPickGgufFile("IMAGE") },
             modifier = Modifier
               .fillMaxWidth()
+              .heightIn(min = 48.dp)
               .testTag("import_image_gguf_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
-            shape = RoundedCornerShape(10.dp)
+            colors = ButtonDefaults.buttonColors(containerColor = SurfaceObsidianElevated),
+            border = BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp)
           ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.Add, contentDescription = null, tint = NeonPinkLight, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("بارگذاری مدل تصویرساز GGUF از حافظه گوشی", fontSize = 13.sp)
+            Text(
+              text = if (currentLanguage == AppLanguage.FA) "بررسی سازگاری فایل تصویرساز" else "Check Image Model Compatibility",
+              color = NeonPinkLight,
+              fontSize = 12.5.sp,
+              fontWeight = FontWeight.SemiBold
+            )
           }
 
           Spacer(modifier = Modifier.height(14.dp))
           Text(
-            text = "انتخاب از مدل‌های تصویرساز پیش‌فرض:",
+            text = if (currentLanguage == AppLanguage.FA) "مدل‌های کاتالوگ (غیرفعال در این نسخه):" else "Catalog entries (inactive in this build):",
             color = TextPink,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
@@ -317,25 +352,22 @@ fun ModelManagerDialog(
           )
 
           for (p in imgPresets) {
-            val isCurrent = imageSlot.modelName.contains(p.first.substringBefore(" "))
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isCurrent) NeonPinkContainer else SurfaceCard)
-                .border(1.dp, if (isCurrent) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(8.dp))
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(SurfaceCard)
+                .border(1.dp, SurfaceCardBorder, RoundedCornerShape(10.dp))
                 .clickable { onSelectImagePreset(p.first, p.second, p.third) }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
               Column {
                 Text(text = p.first, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(text = "${p.second} • ${p.third}", color = TextSecondary, fontSize = 10.5.sp)
-              }
-              if (isCurrent) {
-                Icon(Icons.Default.Check, contentDescription = "فعال", tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
+                Text(text = "${p.second} • ${p.third}", color = TextSecondary, fontSize = 10.5.sp, fontFamily = SaliMonoFontFamily)
               }
             }
           }
@@ -343,6 +375,6 @@ fun ModelManagerDialog(
       }
     },
     containerColor = BackgroundPitchBlack,
-    shape = RoundedCornerShape(16.dp)
+    shape = RoundedCornerShape(18.dp)
   )
 }

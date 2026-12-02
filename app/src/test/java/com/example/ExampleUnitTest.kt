@@ -106,12 +106,12 @@ class ExampleUnitTest {
   @Test
   fun testBilingualLocalizationStrings() {
     // Verify Persian strings
-    assertEquals("💬 گفت‌وگو", AppStrings.tabChat(AppLanguage.FA))
+    assertEquals("گفت‌وگو", AppStrings.tabChat(AppLanguage.FA))
     assertEquals("ارسال", AppStrings.send(AppLanguage.FA))
     assertEquals("توقف", AppStrings.stop(AppLanguage.FA))
 
     // Verify English strings
-    assertEquals("💬 Chat", AppStrings.tabChat(AppLanguage.EN))
+    assertEquals("Chat", AppStrings.tabChat(AppLanguage.EN))
     assertEquals("Send", AppStrings.send(AppLanguage.EN))
     assertEquals("Stop", AppStrings.stop(AppLanguage.EN))
     assertEquals("Local AI Models Manager", AppStrings.modelsTitle(AppLanguage.EN))

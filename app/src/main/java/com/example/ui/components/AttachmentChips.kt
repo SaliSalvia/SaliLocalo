@@ -18,10 +18,10 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
 import com.example.files.AttachedFile
 import com.example.files.FileCategory
 import com.example.ui.theme.NeonPinkPrimary
@@ -48,14 +50,15 @@ fun AttachedFileChip(
   file: AttachedFile,
   onRemove: (() -> Unit)? = null,
   onInspectZip: ((AttachedFile) -> Unit)? = null,
+  currentLanguage: AppLanguage = AppLanguage.FA,
   modifier: Modifier = Modifier
 ) {
   Row(
     modifier = modifier
-      .clip(RoundedCornerShape(12.dp))
+      .clip(RoundedCornerShape(13.dp))
       .background(SurfaceCard)
-      .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp))
-      .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+      .border(1.dp, SurfaceCardBorder, RoundedCornerShape(13.dp))
+      .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
     verticalAlignment = Alignment.CenterVertically
   ) {
     if (file.category == FileCategory.IMAGE && file.previewBitmap != null) {
@@ -64,14 +67,14 @@ fun AttachedFileChip(
         contentDescription = file.fileName,
         contentScale = ContentScale.Crop,
         modifier = Modifier
-          .size(34.dp)
-          .clip(RoundedCornerShape(8.dp))
+          .size(36.dp)
+          .clip(RoundedCornerShape(9.dp))
       )
     } else {
       Box(
         modifier = Modifier
-          .size(34.dp)
-          .clip(RoundedCornerShape(8.dp))
+          .size(36.dp)
+          .clip(RoundedCornerShape(9.dp))
           .background(NeonPinkPrimary.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center
       ) {
@@ -102,20 +105,28 @@ fun AttachedFileChip(
         overflow = TextOverflow.Ellipsis
       )
       Row(verticalAlignment = Alignment.CenterVertically) {
+        val metaText = if (file.category == FileCategory.ZIP) {
+          val unit = if (currentLanguage == AppLanguage.FA) "فایل" else "files"
+          "${file.sizeFormatted} • ${file.zipEntriesCount} $unit"
+        } else {
+          file.sizeFormatted
+        }
         Text(
-          text = if (file.category == FileCategory.ZIP) "${file.sizeFormatted} • ${file.zipEntriesCount} فایل" else file.sizeFormatted,
+          text = metaText,
           color = TextSecondary,
           fontSize = 10.5.sp
         )
         if (file.category == FileCategory.ZIP && onInspectZip != null) {
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = "کاوش درختی 🔍",
+            text = AppStrings.inspectZip(currentLanguage),
             color = TextPink,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
+              .clip(RoundedCornerShape(6.dp))
               .clickable { onInspectZip(file) }
+              .padding(horizontal = 4.dp, vertical = 2.dp)
               .testTag("inspect_zip_chip")
           )
         }
@@ -123,18 +134,17 @@ fun AttachedFileChip(
     }
 
     if (onRemove != null) {
-      Spacer(modifier = Modifier.width(6.dp))
       IconButton(
         onClick = onRemove,
         modifier = Modifier
-          .size(26.dp)
+          .minimumInteractiveComponentSize()
           .testTag("remove_attachment_button")
       ) {
         Icon(
           imageVector = Icons.Default.Close,
-          contentDescription = "حذف",
+          contentDescription = if (currentLanguage == AppLanguage.FA) "حذف پیوست" else "Remove attachment",
           tint = TextTertiary,
-          modifier = Modifier.size(14.dp)
+          modifier = Modifier.size(16.dp)
         )
       }
     }

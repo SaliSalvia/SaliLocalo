@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,16 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,19 +52,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.localization.AppLanguage
+import com.example.core.localization.AppStrings
+import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioPageFrame
+import com.example.ui.components.StudioPillBadge
+import com.example.ui.components.StudioSectionHeader
+import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.BackgroundPitchBlack
 import com.example.ui.theme.NeonPinkContainer
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
 import com.example.ui.theme.PerformanceBeastRed
+import com.example.ui.theme.SaliMonoFontFamily
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceCardBorder
-import com.example.ui.theme.SurfaceObsidianElevated
 import com.example.ui.theme.TextPink
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TurboActiveGreen
 import com.example.viewmodel.MainViewModel
 import java.io.File
 
@@ -78,12 +80,20 @@ fun ImageHubScreen(
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsState()
+  val lang = uiState.appLanguage
   val context = LocalContext.current
 
-  var promptText by remember { mutableStateOf("پرتره هوش مصنوعی با خطوط نئونی صورتی و پس‌زمینه سایبرپانک تاریک") }
+  var promptText by remember(lang) {
+    mutableStateOf(
+      if (lang == AppLanguage.FA) {
+        "پرتره هوش مصنوعی با خطوط نئونی صورتی و پس‌زمینه سایبرپانک تاریک"
+      } else {
+        "Neon pink cyberpunk orb with geometric light beams"
+      }
+    )
+  }
   var selectedStyle by remember { mutableStateOf("Cyberpunk Dark Pink") }
   var steps by remember { mutableFloatStateOf(15f) }
-  var lastGeneratedPath by remember { mutableStateOf<String?>(null) }
 
   val styles = listOf(
     "Cyberpunk Dark Pink",
@@ -93,145 +103,140 @@ fun ImageHubScreen(
     "Isometric Vector"
   )
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .background(BackgroundPitchBlack)
-      .verticalScroll(rememberScrollState())
-      .padding(16.dp)
-  ) {
-    // Header
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
+  StudioPageFrame(modifier = modifier) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-      Column(modifier = Modifier.weight(1f)) {
+      StudioSectionHeader(
+        icon = Icons.Default.Palette,
+        title = AppStrings.imageTitle(lang),
+        subtitle = AppStrings.imageSubtitle(lang),
+        accent = NeonPinkPrimary,
+        trailing = {
+          StudioPillBadge(
+            text = if (lang == AppLanguage.FA) "پیش‌نمایش" else "Preview",
+            accent = AccentAmber
+          )
+        }
+      )
+
+      Spacer(modifier = Modifier.height(10.dp))
+
+      StudioCard(
+        borderColor = AccentAmber.copy(alpha = 0.4f),
+        contentPadding = 11.dp
+      ) {
         Text(
-          text = "استودیوی تصویرساز آفلاین",
-          color = TextPrimary,
-          fontSize = 19.sp,
-          fontWeight = FontWeight.Bold
-        )
-        Text(
-          text = "پیش‌نمایش گرافیکی محلی؛ runtime واقعی Diffusion هنوز به این نسخه وصل نشده است.",
+          text = AppStrings.imageNoticeBanner(lang),
           color = TextSecondary,
           fontSize = 11.sp,
           lineHeight = 16.sp
         )
       }
 
-      Spacer(modifier = Modifier.width(8.dp))
+      Spacer(modifier = Modifier.height(12.dp))
 
-      Box(
+      OutlinedTextField(
+        value = promptText,
+        onValueChange = { promptText = it },
+        placeholder = { Text(AppStrings.imagePromptHint(lang), color = TextTertiary, fontSize = 13.sp) },
         modifier = Modifier
-          .clip(RoundedCornerShape(8.dp))
-          .background(NeonPinkContainer)
-          .padding(horizontal = 8.dp, vertical = 4.dp)
+          .fillMaxWidth()
+          .heightIn(min = 96.dp)
+          .testTag("image_prompt_input"),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedContainerColor = SurfaceCard,
+          unfocusedContainerColor = SurfaceCard,
+          focusedBorderColor = NeonPinkPrimary,
+          unfocusedBorderColor = SurfaceCardBorder,
+          focusedTextColor = TextPrimary,
+          unfocusedTextColor = TextPrimary
+        ),
+        maxLines = 3
+      )
+
+      Spacer(modifier = Modifier.height(14.dp))
+
+      Text(text = AppStrings.imageStyleTitle(lang), color = TextPink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+      Spacer(modifier = Modifier.height(6.dp))
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        Text(text = "تأییدنشده", color = NeonPinkLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-      }
-    }
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // Prompt input
-    OutlinedTextField(
-      value = promptText,
-      onValueChange = { promptText = it },
-      placeholder = { Text("توصیف تصویر مورد نظر...", color = TextTertiary, fontSize = 13.sp) },
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(100.dp)
-        .testTag("image_prompt_input"),
-      shape = RoundedCornerShape(12.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = SurfaceCard,
-        unfocusedContainerColor = SurfaceCard,
-        focusedBorderColor = NeonPinkPrimary,
-        unfocusedBorderColor = SurfaceCardBorder,
-        focusedTextColor = TextPrimary,
-        unfocusedTextColor = TextPrimary
-      ),
-      maxLines = 3
-    )
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // Style selector chips
-    Text(text = "انتخاب سبک هنری:", color = TextPink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    Spacer(modifier = Modifier.height(6.dp))
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      styles.forEach { style ->
-        val isSelected = style == selectedStyle
-        Box(
-          modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isSelected) NeonPinkContainer else SurfaceCard)
-            .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(10.dp))
-            .clickable { selectedStyle = style }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
-          Text(
-            text = style,
-            color = if (isSelected) NeonPinkLight else TextSecondary,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium
-          )
+        styles.forEach { style ->
+          val isSelected = style == selectedStyle
+          Box(
+            modifier = Modifier
+              .heightIn(min = 38.dp)
+              .clip(RoundedCornerShape(999.dp))
+              .background(if (isSelected) NeonPinkContainer else SurfaceCard)
+              .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(999.dp))
+              .clickable { selectedStyle = style }
+              .padding(horizontal = 13.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = style,
+              color = if (isSelected) NeonPinkLight else TextSecondary,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
         }
       }
-    }
 
-    Spacer(modifier = Modifier.height(14.dp))
+      Spacer(modifier = Modifier.height(14.dp))
 
-    // Steps slider
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      Text(text = "تعداد مراحل U-Net Denoising Steps: ${steps.toInt()}", color = TextSecondary, fontSize = 12.sp)
-      Text(text = if (steps > 18) "کیفیت بالا (کیفیت)" else "سریع و روان (Note 14 Pro)", color = NeonPinkLight, fontSize = 11.sp)
-    }
-    Slider(
-      value = steps,
-      onValueChange = { steps = it },
-      valueRange = 8f..30f,
-      steps = 21,
-      colors = SliderDefaults.colors(
-        thumbColor = NeonPinkPrimary,
-        activeTrackColor = NeonPinkPrimary,
-        inactiveTrackColor = SurfaceCardBorder
-      )
-    )
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    // Generation State / Action Button
-    if (uiState.isGeneratingImage) {
-      Card(
+      Row(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NeonPinkPrimary),
-        shape = RoundedCornerShape(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Text(text = "${AppStrings.imageStepsLabel(lang)}: ${steps.toInt()}", color = TextSecondary, fontSize = 12.sp)
+        Text(
+          text = if (steps > 18) {
+            if (lang == AppLanguage.FA) "جزئیات بیشتر" else "Higher detail"
+          } else {
+            if (lang == AppLanguage.FA) "سریع و سبک" else "Fast & crisp"
+          },
+          color = NeonPinkLight,
+          fontSize = 11.sp
+        )
+      }
+      Slider(
+        value = steps,
+        onValueChange = { steps = it },
+        valueRange = 8f..30f,
+        steps = 21,
+        colors = SliderDefaults.colors(
+          thumbColor = NeonPinkPrimary,
+          activeTrackColor = NeonPinkPrimary,
+          inactiveTrackColor = SurfaceCardBorder
+        )
+      )
+
+      Spacer(modifier = Modifier.height(12.dp))
+
+      if (uiState.isGeneratingImage) {
+        StudioCard(borderColor = NeonPinkPrimary) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), color = NeonPinkPrimary, strokeWidth = 2.dp)
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-              text = "سنتز تصویر در فضای نهان (مرحله ${uiState.imageProgress?.step ?: 1} از ${uiState.imageProgress?.totalSteps ?: steps.toInt()})...",
+              text = "${uiState.imageProgress?.step ?: 1} / ${uiState.imageProgress?.totalSteps ?: steps.toInt()}",
               color = NeonPinkLight,
               fontSize = 13.sp,
+              fontFamily = SaliMonoFontFamily,
               fontWeight = FontWeight.Bold
             )
           }
           Spacer(modifier = Modifier.height(8.dp))
-          Text(text = uiState.imageProgress?.currentStage ?: "Denoising...", color = TextSecondary, fontSize = 11.5.sp)
+          Text(text = uiState.imageProgress?.currentStage ?: "", color = TextSecondary, fontSize = 11.5.sp)
           Spacer(modifier = Modifier.height(8.dp))
           LinearProgressIndicator(
             progress = { (uiState.imageProgress?.step?.toFloat() ?: 1f) / (uiState.imageProgress?.totalSteps?.toFloat() ?: steps) },
@@ -246,84 +251,131 @@ fun ImageHubScreen(
           Button(
             onClick = { viewModel.stopGeneration() },
             colors = ButtonDefaults.buttonColors(containerColor = PerformanceBeastRed),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
           ) {
             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("توقف فرآیند تصویرسازی", fontSize = 12.sp)
+            Text(AppStrings.stop(lang), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
           }
         }
+      } else {
+        Button(
+          onClick = {
+            val activeSession = uiState.currentSession
+            if (activeSession != null) {
+              viewModel.executeOfflineImageGeneration(
+                sessionId = activeSession.id,
+                promptText = promptText,
+                artStyle = selectedStyle,
+                steps = steps.toInt()
+              )
+            } else {
+              Toast.makeText(
+                context,
+                if (lang == AppLanguage.FA) "ابتدا یک گفت‌وگو ایجاد کنید" else "Create a chat session first",
+                Toast.LENGTH_SHORT
+              ).show()
+            }
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("generate_image_hub_button")
+        ) {
+          Icon(Icons.Default.Brush, contentDescription = null, tint = BackgroundPitchBlack)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(AppStrings.generatePreviewAction(lang), color = BackgroundPitchBlack, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
       }
-    } else {
-      Button(
-        onClick = {
-          val activeSession = uiState.currentSession
-          if (activeSession != null) {
-            viewModel.executeOfflineImageGeneration(activeSession.id, promptText)
-          } else {
-            Toast.makeText(context, "لطفاً ابتدا یک گفت‌وگو ایجاد کنید", Toast.LENGTH_SHORT).show()
+
+      Spacer(modifier = Modifier.height(20.dp))
+
+      Text(text = AppStrings.galleryTitle(lang), color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      Spacer(modifier = Modifier.height(10.dp))
+
+      val generatedMessages = remember(uiState.messages) {
+        uiState.messages.filter { !it.imageResultUri.isNullOrEmpty() }.takeLast(4).reversed()
+      }
+      if (generatedMessages.isEmpty()) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(130.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceCard)
+            .border(1.dp, SurfaceCardBorder, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Text(AppStrings.noImagesYet(lang), color = TextTertiary, fontSize = 12.sp)
+        }
+      } else {
+        generatedMessages.forEach { msg ->
+          val imageFile = remember(msg.imageResultUri) {
+            msg.imageResultUri?.let { File(it) }?.takeIf { it.exists() }
           }
-        },
-        colors = ButtonDefaults.buttonColors(containerColor = NeonPinkPrimary),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(48.dp)
-          .testTag("generate_image_hub_button")
-      ) {
-        Icon(Icons.Default.Brush, contentDescription = null, tint = BackgroundPitchBlack)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("تولید آفلاین تصویر با هوش مصنوعی", color = BackgroundPitchBlack, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-      }
-    }
-
-    Spacer(modifier = Modifier.height(20.dp))
-
-    // Display recent images from messages
-    Text(text = "گالری تصاویر تولید شده محلی:", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-    Spacer(modifier = Modifier.height(10.dp))
-
-    val generatedMessages = uiState.messages.filter { !it.imageResultUri.isNullOrEmpty() }
-    if (generatedMessages.isEmpty()) {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(140.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(SurfaceCard)
-          .border(1.dp, SurfaceCardBorder, RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center
-      ) {
-        Text("تصویری تولید نشده است. پرامپت خود را بنویسید و دکمه را بزنید.", color = TextTertiary, fontSize = 12.sp)
-      }
-    } else {
-      generatedMessages.takeLast(4).reversed().forEach { msg ->
-        val file = File(msg.imageResultUri ?: "")
-        if (file.exists()) {
-          Card(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(bottom = 12.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-            shape = RoundedCornerShape(14.dp)
-          ) {
-            Column {
+          if (imageFile != null) {
+            val extractedPrompt = remember(msg.content) {
+              val quoted = msg.content.substringAfter("\"", "").substringBeforeLast("\"", "")
+              quoted.ifBlank { msg.content }
+            }
+            StudioCard(
+              modifier = Modifier.padding(bottom = 12.dp),
+              contentPadding = 0.dp
+            ) {
               AsyncImage(
-                model = file,
-                contentDescription = "تصویر محلی",
+                model = imageFile,
+                contentDescription = msg.content.take(40),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(260.dp)
-                  .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                  .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
               )
-              Text(
-                text = msg.content.take(80),
-                color = TextPrimary,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(10.dp)
-              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text(
+                  text = extractedPrompt.take(80),
+                  color = TextPrimary,
+                  fontSize = 12.sp,
+                  modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                  modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(NeonPinkContainer)
+                    .border(1.dp, NeonPinkPrimary.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                    .clickable {
+                      promptText = extractedPrompt
+                      Toast.makeText(
+                        context,
+                        if (lang == AppLanguage.FA) "پرامپت در کادر قرار گرفت" else "Prompt loaded",
+                        Toast.LENGTH_SHORT
+                      ).show()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Text(
+                    text = if (lang == AppLanguage.FA) "استفاده مجدد" else "Reuse",
+                    color = NeonPinkLight,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
+              }
             }
           }
         }

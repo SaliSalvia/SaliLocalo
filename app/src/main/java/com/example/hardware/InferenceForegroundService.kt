@@ -14,7 +14,7 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Keeps active local LLM / Whisper / benchmark execution alive under Xiaomi HyperOS
@@ -34,6 +34,7 @@ class InferenceForegroundService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP_INFERENCE) {
+      InferenceWakeCoordinator.clearTokens()
       InferenceWakeCoordinator.onStopRequested?.invoke()
       releaseWakeLock()
       stopForegroundCompat()
@@ -42,8 +43,9 @@ class InferenceForegroundService : Service() {
     }
 
     val statusText = intent?.getStringExtra(EXTRA_STATUS_TEXT)
-      ?: "در حال اجرای مدل محلی روی دستگاه…"
-    val notification = buildNotification(statusText)
+      ?: "Running local AI model on device…"
+    val stopLabel = intent?.getStringExtra(EXTRA_STOP_LABEL) ?: "Stop"
+    val notification = buildNotification(statusText, stopLabel)
 
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -65,6 +67,7 @@ class InferenceForegroundService : Service() {
   }
 
   override fun onDestroy() {
+    InferenceWakeCoordinator.clearTokens()
     releaseWakeLock()
     super.onDestroy()
   }
@@ -120,7 +123,7 @@ class InferenceForegroundService : Service() {
     manager.createNotificationChannel(channel)
   }
 
-  private fun buildNotification(statusText: String): Notification {
+  private fun buildNotification(statusText: String, stopLabel: String): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
@@ -158,7 +161,7 @@ class InferenceForegroundService : Service() {
       .addAction(
         Notification.Action.Builder(
           null,
-          "توقف",
+          stopLabel,
           pendingStop
         ).build()
       )
@@ -170,24 +173,31 @@ class InferenceForegroundService : Service() {
     const val NOTIFICATION_ID = 4201
     const val ACTION_STOP_INFERENCE = "com.example.hardware.ACTION_STOP_INFERENCE"
     const val EXTRA_STATUS_TEXT = "extra_status_text"
+    const val EXTRA_STOP_LABEL = "extra_stop_label"
   }
 }
 
 /**
- * Reference-counted coordinator so overlapping or sequential tasks cleanly start/stop
- * [InferenceForegroundService] without leaking wake locks.
+ * Reference-counted coordinator so overlapping or sequential tasks cleanly keep
+ * [InferenceForegroundService] alive until all active tags finish without leaking wake locks.
  */
 object InferenceWakeCoordinator {
   @Volatile
   var onStopRequested: (() -> Unit)? = null
 
-  private val activeToken = AtomicReference<String?>(null)
+  private val activeTags = ConcurrentHashMap.newKeySet<String>()
 
-  fun acquire(context: Context, tag: String, statusText: String) {
-    activeToken.set(tag)
+  fun acquire(
+    context: Context,
+    tag: String,
+    statusText: String,
+    stopLabel: String = "Stop"
+  ) {
+    activeTags.add(tag)
     try {
       val intent = Intent(context.applicationContext, InferenceForegroundService::class.java).apply {
         putExtra(InferenceForegroundService.EXTRA_STATUS_TEXT, statusText)
+        putExtra(InferenceForegroundService.EXTRA_STOP_LABEL, stopLabel)
       }
       ContextCompat.startForegroundService(context.applicationContext, intent)
     } catch (_: Throwable) {
@@ -196,7 +206,8 @@ object InferenceWakeCoordinator {
   }
 
   fun release(context: Context, tag: String) {
-    if (activeToken.compareAndSet(tag, null) || activeToken.get() == null) {
+    activeTags.remove(tag)
+    if (activeTags.isEmpty()) {
       try {
         context.applicationContext.stopService(
           Intent(context.applicationContext, InferenceForegroundService::class.java)
@@ -207,7 +218,7 @@ object InferenceWakeCoordinator {
   }
 
   fun releaseAll(context: Context) {
-    activeToken.set(null)
+    activeTags.clear()
     try {
       context.applicationContext.stopService(
         Intent(context.applicationContext, InferenceForegroundService::class.java)
@@ -215,4 +226,10 @@ object InferenceWakeCoordinator {
     } catch (_: Throwable) {
     }
   }
+
+  internal fun clearTokens() {
+    activeTags.clear()
+  }
+
+  internal fun activeCount(): Int = activeTags.size
 }
