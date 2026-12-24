@@ -72,7 +72,12 @@ target_compile_options(salvia_llama PRIVATE -fvisibility=hidden -O3 -fomit-frame
 # Never export symbols from the static third-party archives: both llama.cpp and
 # whisper.cpp embed ggml ABI details that must not interpose each other.
 # --gc-sections strips unused code from static archives to keep the APK lean.
-target_link_options(salvia_llama PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,--as-needed")
+# -z,max-page-size=16384 aligns PT_LOAD segments for Android 15/16 16 KB page-size devices.
+target_link_options(salvia_llama PRIVATE
+  "-Wl,--exclude-libs,ALL"
+  "-Wl,--gc-sections"
+  "-Wl,--as-needed"
+  "-Wl,-z,max-page-size=16384")
 
 find_library(log-lib log)
 target_link_libraries(salvia_llama PRIVATE llama whisper mtmd ${log-lib})

@@ -54,8 +54,8 @@ llama_context *         g_ctx = nullptr;
 FILE *                  g_model_file = nullptr;
 uint32_t                g_ctx_size = 0;
 bool                    g_ctx_req_kv_q8 = true;
-bool                    g_ctx_actual_kv_q8 = false;
-bool                    g_ctx_pinned = false;
+std::atomic<bool>       g_ctx_actual_kv_q8{false};
+std::atomic<bool>       g_ctx_pinned{false};
 int                     g_ctx_threads = 0;
 std::atomic<bool>       g_cancel{false};
 std::atomic<bool>       g_backend_ready{false};
@@ -263,21 +263,83 @@ size_t utf8_complete_prefix(const std::string & s) {
   return have < expected ? n - have : n;
 }
 
-jstring to_jstring_utf8(JNIEnv * env, const std::string & s) {
-  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(s.size()));
-  if (bytes == nullptr) {
+struct StringCtorCache {
+  std::mutex        mutex;
+  std::atomic<bool> ready{false};
+  jclass            str_class = nullptr; // GlobalRef
+  jmethodID         ctor = nullptr;      // <init>([BLjava/lang/String;)V
+  jstring           utf8_name = nullptr; // GlobalRef to "UTF-8"
+};
+
+StringCtorCache g_str_cache;
+
+bool ensure_string_ctor_cache(JNIEnv * env) {
+  if (g_str_cache.ready.load(std::memory_order_acquire)) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(g_str_cache.mutex);
+  if (g_str_cache.ready.load(std::memory_order_relaxed)) {
+    return true;
+  }
+  jclass local_cls = env->FindClass("java/lang/String");
+  if (local_cls == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return false;
+  }
+  jmethodID ctor = env->GetMethodID(local_cls, "<init>", "([BLjava/lang/String;)V");
+  if (ctor == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(local_cls);
+    return false;
+  }
+  jstring local_utf8 = env->NewStringUTF("UTF-8");
+  if (local_utf8 == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(local_cls);
+    return false;
+  }
+  auto global_cls = static_cast<jclass>(env->NewGlobalRef(local_cls));
+  auto global_utf8 = static_cast<jstring>(env->NewGlobalRef(local_utf8));
+  env->DeleteLocalRef(local_cls);
+  env->DeleteLocalRef(local_utf8);
+  if (global_cls == nullptr || global_utf8 == nullptr) {
+    if (global_cls != nullptr) env->DeleteGlobalRef(global_cls);
+    if (global_utf8 != nullptr) env->DeleteGlobalRef(global_utf8);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return false;
+  }
+  g_str_cache.str_class = global_cls;
+  g_str_cache.ctor = ctor;
+  g_str_cache.utf8_name = global_utf8;
+  g_str_cache.ready.store(true, std::memory_order_release);
+  return true;
+}
+
+jstring to_jstring_utf8(JNIEnv * env, const char * data, size_t len) {
+  if (!ensure_string_ctor_cache(env)) {
     return nullptr;
   }
-  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(s.size()),
-                          reinterpret_cast<const jbyte *>(s.data()));
-  jclass str_cls = env->FindClass("java/lang/String");
-  jmethodID ctor = env->GetMethodID(str_cls, "<init>", "([BLjava/lang/String;)V");
-  jstring charset = env->NewStringUTF("UTF-8");
-  jstring result = static_cast<jstring>(env->NewObject(str_cls, ctor, bytes, charset));
+  const jsize byte_len = static_cast<jsize>(len);
+  jbyteArray bytes = env->NewByteArray(byte_len);
+  if (bytes == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return nullptr;
+  }
+  if (byte_len > 0) {
+    env->SetByteArrayRegion(bytes, 0, byte_len, reinterpret_cast<const jbyte *>(data));
+  }
+  jstring result = static_cast<jstring>(
+      env->NewObject(g_str_cache.str_class, g_str_cache.ctor, bytes, g_str_cache.utf8_name));
   env->DeleteLocalRef(bytes);
-  env->DeleteLocalRef(charset);
-  env->DeleteLocalRef(str_cls);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return nullptr;
+  }
   return result;
+}
+
+jstring to_jstring_utf8(JNIEnv * env, const std::string & s) {
+  return to_jstring_utf8(env, s.data(), s.size());
 }
 
 // Safely converts any llama_token to its UTF-8 piece without truncating tokens > 256 bytes
@@ -356,6 +418,34 @@ bool progress_callback_fn(float progress, void * user_data) {
   return true;
 }
 
+// Releases context, multimodal projector, model, and backing FILE* in strict
+// dependency order (mtmd retains a pointer to g_model so it must be freed first).
+// Caller MUST hold both g_generate_mutex and g_model_mutex.
+void release_model_and_ctx_locked() {
+  if (g_ctx != nullptr) {
+    llama_free(g_ctx);
+    g_ctx = nullptr;
+  }
+  g_ctx_size = 0;
+  g_ctx_actual_kv_q8.store(false, std::memory_order_relaxed);
+  g_ctx_pinned.store(false, std::memory_order_relaxed);
+  g_ctx_threads = 0;
+  if (g_mtmd != nullptr) {
+    mtmd_free(g_mtmd);
+    g_mtmd = nullptr;
+  }
+  if (g_model != nullptr) {
+    llama_model_free(g_model);
+    g_model = nullptr;
+  }
+  if (g_model_file != nullptr) {
+    fclose(g_model_file);
+    g_model_file = nullptr;
+  }
+  g_prev_tokens.clear();
+  g_prev_valid = false;
+}
+
 bool ensure_context(uint32_t want_ctx,
                     uint32_t want_batch,
                     uint32_t want_ubatch,
@@ -369,7 +459,7 @@ bool ensure_context(uint32_t want_ctx,
   const bool need_recreate = (g_ctx == nullptr) ||
                              (g_ctx_size != want_ctx) ||
                              (g_ctx_req_kv_q8 != kv_q8) ||
-                             (g_ctx_pinned != want_pin) ||
+                             (g_ctx_pinned.load(std::memory_order_relaxed) != want_pin) ||
                              (want_pin && g_ctx_threads != gen_threads);
 
   if (!need_recreate) {
@@ -382,6 +472,9 @@ bool ensure_context(uint32_t want_ctx,
     llama_free(g_ctx);
     g_ctx = nullptr;
     g_ctx_size = 0;
+    g_ctx_actual_kv_q8.store(false, std::memory_order_relaxed);
+    g_ctx_pinned.store(false, std::memory_order_relaxed);
+    g_prev_valid = false;
   }
 
   // Worker threads created inside llama_init_from_model inherit the creator's affinity.
@@ -412,8 +505,8 @@ bool ensure_context(uint32_t want_ctx,
 
   g_ctx_size = want_ctx;
   g_ctx_req_kv_q8 = kv_q8;
-  g_ctx_actual_kv_q8 = actual_q8;
-  g_ctx_pinned = pin_guard.is_pinned();
+  g_ctx_actual_kv_q8.store(actual_q8, std::memory_order_relaxed);
+  g_ctx_pinned.store(pin_guard.is_pinned(), std::memory_order_relaxed);
   g_ctx_threads = gen_threads;
   g_prev_valid = false;
   return true;
@@ -640,7 +733,7 @@ bool run_generation(JNIEnv * env,
       out_text.append(piece);
       const size_t complete = utf8_complete_prefix(pending_utf8);
       if (complete > 0 && cb_obj != nullptr && on_token != nullptr) {
-        jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
+        jstring js = to_jstring_utf8(env, pending_utf8.data(), complete);
         if (js != nullptr) {
           env->CallVoidMethod(cb_obj, on_token, js);
           env->DeleteLocalRef(js);
@@ -675,7 +768,7 @@ bool run_generation(JNIEnv * env,
   if (!pending_utf8.empty() && cb_obj != nullptr && on_token != nullptr) {
     const size_t complete = utf8_complete_prefix(pending_utf8);
     if (complete > 0) {
-      jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
+      jstring js = to_jstring_utf8(env, pending_utf8.data(), complete);
       if (js != nullptr) {
         env->CallVoidMethod(cb_obj, on_token, js);
         env->DeleteLocalRef(js);
@@ -876,7 +969,7 @@ bool run_generation_vision(JNIEnv * env,
       out_text.append(piece);
       const size_t complete = utf8_complete_prefix(pending_utf8);
       if (complete > 0 && cb_obj != nullptr && on_token != nullptr) {
-        jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
+        jstring js = to_jstring_utf8(env, pending_utf8.data(), complete);
         if (js != nullptr) {
           env->CallVoidMethod(cb_obj, on_token, js);
           env->DeleteLocalRef(js);
@@ -909,7 +1002,7 @@ bool run_generation_vision(JNIEnv * env,
   if (!pending_utf8.empty() && cb_obj != nullptr && on_token != nullptr) {
     const size_t complete = utf8_complete_prefix(pending_utf8);
     if (complete > 0) {
-      jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
+      jstring js = to_jstring_utf8(env, pending_utf8.data(), complete);
       if (js != nullptr) {
         env->CallVoidMethod(cb_obj, on_token, js);
         env->DeleteLocalRef(js);
@@ -954,25 +1047,7 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromFd(JNIEnv * env, jclass,
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
   std::lock_guard<std::mutex> lock(g_model_mutex);
 
-  if (g_ctx != nullptr) {
-    llama_free(g_ctx);
-    g_ctx = nullptr;
-    g_ctx_size = 0;
-  }
-  if (g_model != nullptr) {
-    llama_model_free(g_model);
-    g_model = nullptr;
-  }
-  if (g_model_file != nullptr) {
-    fclose(g_model_file);
-    g_model_file = nullptr;
-  }
-  g_prev_tokens.clear();
-  g_prev_valid = false;
-  if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd);
-    g_mtmd = nullptr;
-  }
+  release_model_and_ctx_locked();
 
   Callbacks cb;
   cb.env = env;
@@ -1027,25 +1102,7 @@ Java_com_example_core_llm_NativeLlama_nativeLoadFromPath(JNIEnv * env, jclass,
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
   std::lock_guard<std::mutex> lock(g_model_mutex);
 
-  if (g_ctx != nullptr) {
-    llama_free(g_ctx);
-    g_ctx = nullptr;
-    g_ctx_size = 0;
-  }
-  if (g_model != nullptr) {
-    llama_model_free(g_model);
-    g_model = nullptr;
-  }
-  if (g_model_file != nullptr) {
-    fclose(g_model_file);
-    g_model_file = nullptr;
-  }
-  g_prev_tokens.clear();
-  g_prev_valid = false;
-  if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd);
-    g_mtmd = nullptr;
-  }
+  release_model_and_ctx_locked();
 
   const std::string path = jstring_to_std(env, jpath);
 
@@ -1080,26 +1137,7 @@ JNIEXPORT void JNICALL
 Java_com_example_core_llm_NativeLlama_nativeUnload(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> run_lock(g_generate_mutex);
   std::lock_guard<std::mutex> lock(g_model_mutex);
-  if (g_ctx != nullptr) {
-    llama_free(g_ctx);
-    g_ctx = nullptr;
-    g_ctx_size = 0;
-  }
-  if (g_model != nullptr) {
-    llama_model_free(g_model);
-    g_model = nullptr;
-  }
-  if (g_model_file != nullptr) {
-    fclose(g_model_file);
-    g_model_file = nullptr;
-  }
-  g_prev_tokens.clear();
-  g_prev_valid = false;
-  g_ctx_actual_kv_q8 = false;
-  if (g_mtmd != nullptr) {
-    mtmd_free(g_mtmd);
-    g_mtmd = nullptr;
-  }
+  release_model_and_ctx_locked();
   LOGI("model unloaded");
 }
 
@@ -1145,10 +1183,8 @@ Java_com_example_core_llm_NativeLlama_nativeModelInfo(JNIEnv * env, jclass) {
     name = meta_str("general.name.en");
   }
   const std::string arch = meta_str("general.architecture");
-  const std::string tmpl_name =
-      llama_model_chat_template(g_model, nullptr) != nullptr
-          ? llama_model_chat_template(g_model, nullptr)
-          : "";
+  const char * raw_tmpl = llama_model_chat_template(g_model, nullptr);
+  const std::string tmpl_name = raw_tmpl != nullptr ? raw_tmpl : "";
 
   std::vector<std::string> fields = {
       name,
@@ -1289,8 +1325,8 @@ Java_com_example_core_llm_NativeLlama_nativeBackendInfo(JNIEnv * env, jclass) {
 
 JNIEXPORT jstring JNICALL
 Java_com_example_core_llm_NativeLlama_nativeKvCacheInfo(JNIEnv * env, jclass) {
-  std::string info = g_ctx_actual_kv_q8 ? "Q8_0+FA" : "F16";
-  if (g_ctx_pinned) {
+  std::string info = g_ctx_actual_kv_q8.load(std::memory_order_relaxed) ? "Q8_0+FA" : "F16";
+  if (g_ctx_pinned.load(std::memory_order_relaxed)) {
     info += "+BigCorePin";
   }
   return to_jstring_utf8(env, info);
@@ -1432,7 +1468,7 @@ Java_com_example_core_llm_NativeLlama_nativeRunBenchmark(
       static_cast<float>(gen_ms),
       prompt_tps,
       gen_tps,
-      g_ctx_actual_kv_q8 ? 1.0f : 0.0f,
+      g_ctx_actual_kv_q8.load(std::memory_order_relaxed) ? 1.0f : 0.0f,
       static_cast<float>(n_gen)
   };
   jfloatArray out = env->NewFloatArray(6);

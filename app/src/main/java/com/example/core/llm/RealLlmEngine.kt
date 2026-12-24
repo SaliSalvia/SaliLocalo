@@ -93,10 +93,11 @@ class RealLlmEngine(
     }
     val info = backend.modelInfo()
     val after = pssReader()
+    val resolvedName = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "GGUF model"
     isLoaded = true
-    loadedModelName = info.getOrNull(0)?.takeIf { it.isNotBlank() }
+    loadedModelName = resolvedName
     return LoadOutcome.Success(
-      modelName = info.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "GGUF model",
+      modelName = resolvedName,
       architecture = info.getOrNull(1) ?: "unknown",
       contextTrain = info.getOrNull(2)?.toIntOrNull() ?: 0,
       vocabSize = info.getOrNull(3)?.toIntOrNull() ?: 0,

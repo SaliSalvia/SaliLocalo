@@ -31,20 +31,78 @@ std::atomic<bool>      g_cancel{false};
 std::string            g_last_transcript;
 std::string            g_last_language;
 
+struct StringCtorCache {
+  std::mutex        mutex;
+  std::atomic<bool> ready{false};
+  jclass            str_class = nullptr; // GlobalRef
+  jmethodID         ctor = nullptr;      // <init>([BLjava/lang/String;)V
+  jstring           utf8_name = nullptr; // GlobalRef to "UTF-8"
+};
+
+StringCtorCache g_str_cache;
+
+bool ensure_string_ctor_cache(JNIEnv * env) {
+  if (g_str_cache.ready.load(std::memory_order_acquire)) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(g_str_cache.mutex);
+  if (g_str_cache.ready.load(std::memory_order_relaxed)) {
+    return true;
+  }
+  jclass local_cls = env->FindClass("java/lang/String");
+  if (local_cls == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return false;
+  }
+  jmethodID ctor = env->GetMethodID(local_cls, "<init>", "([BLjava/lang/String;)V");
+  if (ctor == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(local_cls);
+    return false;
+  }
+  jstring local_utf8 = env->NewStringUTF("UTF-8");
+  if (local_utf8 == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(local_cls);
+    return false;
+  }
+  auto global_cls = static_cast<jclass>(env->NewGlobalRef(local_cls));
+  auto global_utf8 = static_cast<jstring>(env->NewGlobalRef(local_utf8));
+  env->DeleteLocalRef(local_cls);
+  env->DeleteLocalRef(local_utf8);
+  if (global_cls == nullptr || global_utf8 == nullptr) {
+    if (global_cls != nullptr) env->DeleteGlobalRef(global_cls);
+    if (global_utf8 != nullptr) env->DeleteGlobalRef(global_utf8);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return false;
+  }
+  g_str_cache.str_class = global_cls;
+  g_str_cache.ctor = ctor;
+  g_str_cache.utf8_name = global_utf8;
+  g_str_cache.ready.store(true, std::memory_order_release);
+  return true;
+}
+
 jstring to_jstring_utf8(JNIEnv * env, const std::string & s) {
-  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(s.size()));
-  if (bytes == nullptr) {
+  if (!ensure_string_ctor_cache(env)) {
     return nullptr;
   }
-  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(s.size()),
-                          reinterpret_cast<const jbyte *>(s.data()));
-  jclass str_cls = env->FindClass("java/lang/String");
-  jmethodID ctor = env->GetMethodID(str_cls, "<init>", "([BLjava/lang/String;)V");
-  jstring charset = env->NewStringUTF("UTF-8");
-  jstring result = static_cast<jstring>(env->NewObject(str_cls, ctor, bytes, charset));
+  const jsize byte_len = static_cast<jsize>(s.size());
+  jbyteArray bytes = env->NewByteArray(byte_len);
+  if (bytes == nullptr) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return nullptr;
+  }
+  if (byte_len > 0) {
+    env->SetByteArrayRegion(bytes, 0, byte_len, reinterpret_cast<const jbyte *>(s.data()));
+  }
+  jstring result = static_cast<jstring>(
+      env->NewObject(g_str_cache.str_class, g_str_cache.ctor, bytes, g_str_cache.utf8_name));
   env->DeleteLocalRef(bytes);
-  env->DeleteLocalRef(charset);
-  env->DeleteLocalRef(str_cls);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return nullptr;
+  }
   return result;
 }
 
@@ -91,10 +149,16 @@ whisper_context * load_from_owned_fd(int fd) {
     close(static_cast<int>(fd));
     return nullptr;
   }
+  static constexpr size_t kMaxWhisperBufferBytes = 2ULL * 1024 * 1024 * 1024;
   std::vector<unsigned char> buffer;
   unsigned char chunk[1 << 20];
   size_t n;
   while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
+    if (buffer.size() + n > kMaxWhisperBufferBytes) {
+      LOGE("whisper model exceeds fallback in-memory safety cap (2 GB)");
+      fclose(f);
+      return nullptr;
+    }
     buffer.insert(buffer.end(), chunk, chunk + n);
   }
   fclose(f); // consumes fd
@@ -173,6 +237,10 @@ Java_com_example_core_asr_NativeWhisper_nativeWhisperTranscribe(
   if (jsamples == nullptr || n_samples <= 0) {
     return to_jstring_utf8(env, "empty audio");
   }
+  const jsize arr_len = env->GetArrayLength(jsamples);
+  if (n_samples > arr_len) {
+    return to_jstring_utf8(env, "invalid sample count");
+  }
 
   std::vector<float> samples(static_cast<size_t>(n_samples));
   env->GetFloatArrayRegion(jsamples, 0, n_samples, samples.data());
@@ -191,7 +259,6 @@ Java_com_example_core_asr_NativeWhisper_nativeWhisperTranscribe(
   params.print_timestamps = false;
   params.print_special = false;
   params.no_context = false;
-  params.detect_language = jlanguage == nullptr;
   params.abort_callback = abort_callback_fn;
   params.abort_callback_user_data = nullptr;
 

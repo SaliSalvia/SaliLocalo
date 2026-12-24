@@ -49,6 +49,7 @@ jobs:
           key: android-ndk-27.2.12479018-cmake-3.22.1-v1
 
       - name: Install NDK and CMake
+        if: ${{ steps.restore-ndk.outputs.cache-hit != 'true' }}
         run: |
           yes | sdkmanager --licenses
           sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
@@ -200,10 +201,34 @@ jobs:
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libsalvia_llama.so' \
             || { echo "::error title=APK verification::libsalvia_llama.so missing from APK"; exit 1; }
           echo "Native inference library is packaged."
+          ALIGN_STATUS="skipped (llvm-readelf unavailable)"
+          READELF="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [ -x "$READELF" ]; then
+            TMP_SO_DIR=$(mktemp -d)
+            unzip -q -j "$APK" 'lib/arm64-v8a/libsalvia_llama.so' -d "$TMP_SO_DIR"
+            LOAD_ALIGNS=$("$READELF" -lW "$TMP_SO_DIR/libsalvia_llama.so" | awk '/^[[:space:]]*LOAD[[:space:]]/ {print $NF}')
+            echo "== ELF PT_LOAD alignments for libsalvia_llama.so =="
+            echo "$LOAD_ALIGNS"
+            ALIGN_OK=1
+            for a in $LOAD_ALIGNS; do
+              a_dec=$((a))
+              if [ "$a_dec" -lt 16384 ]; then
+                ALIGN_OK=0
+              fi
+            done
+            rm -rf "$TMP_SO_DIR"
+            if [ "$ALIGN_OK" -eq 1 ] && [ -n "$LOAD_ALIGNS" ]; then
+              ALIGN_STATUS="verified (>= 16 KB)"
+            else
+              echo "::error title=APK verification::libsalvia_llama.so PT_LOAD alignment is below 16 KB"
+              exit 1
+            fi
+          fi
           {
             echo "### Sali-Localo Release APK"
             echo "- **Size:** \`${APK_SIZE}\`"
             echo "- **SHA-256:** \`${APK_SHA}\`"
+            echo "- **16 KB Page Alignment:** \`${ALIGN_STATUS}\`"
             echo "- **Native Engine:** \`llama.cpp v0.6.0\` + \`whisper.cpp v1.9.5\` (\`arm64-v8a\`, \`armv8.2-a+dotprod+fp16\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 

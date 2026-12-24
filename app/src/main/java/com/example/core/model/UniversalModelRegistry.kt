@@ -89,7 +89,7 @@ class UniversalModelRegistry(
         estimatedMemoryMb = 7500,
         capabilities = listOf(ModelCapability.VISION, ModelCapability.TEXT),
         compatibility = CompatibilityLevel.LIMITED,
-        compatibilityReason = "پیشنهاد کاتالوگ: فایل روی دستگاه نیست. بخش متنی از طریق llama.cpp قابل اجراست؛ ورودی تصویر در این نسخه پشتیبانی نمی‌شود.",
+        compatibilityReason = "پیشنهاد کاتالوگ: فایل روی دستگاه نیست. بخش متنی از طریق llama.cpp و تحلیل تصویر با پروژکتور هم‌نام mmproj.gguf (mtmd) پشتیبانی می‌شود.",
         isLoaded = false,
         benchmarkTokPerSec = null
       ),
@@ -161,7 +161,7 @@ class UniversalModelRegistry(
         estimatedMemoryMb = 350,
         capabilities = listOf(ModelCapability.EMBEDDING),
         compatibility = CompatibilityLevel.REQUIRES_CONVERSION,
-        compatibilityReason = "پیشنهاد کاتالوگ: بازیابی RAG فعلی از بردار هش محلی استفاده می‌کند و به این مدل نیاز ندارد.",
+        compatibilityReason = "پیشنهاد کاتالوگ: بازیابی RAG فعلی از موتور محلی Okapi BM25 با نرمال‌سازی فارسی/عربی استفاده می‌کند و به این مدل نیاز ندارد.",
         isLoaded = false,
         benchmarkTokPerSec = null
       )
