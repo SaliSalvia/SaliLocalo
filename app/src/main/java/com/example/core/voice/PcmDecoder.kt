@@ -65,7 +65,7 @@ object PcmDecoder {
         if (!inputDone) {
           val inIndex = codec.dequeueInputBuffer(10_000)
           if (inIndex >= 0) {
-            val inBuf = codec.getInputBuffer(inIndex)!!
+            val inBuf = codec.getInputBuffer(inIndex) ?: continue
             val sampleSize = extractor.readSampleData(inBuf, 0)
             if (sampleSize < 0) {
               codec.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -80,8 +80,8 @@ object PcmDecoder {
         val outIndex = codec.dequeueOutputBuffer(bufferInfo, 10_000)
         when {
           outIndex >= 0 -> {
-            val outBuf = codec.getOutputBuffer(outIndex)!!
-            if (bufferInfo.size > 0) {
+            val outBuf = codec.getOutputBuffer(outIndex)
+            if (outBuf != null && bufferInfo.size > 0) {
               val pcm = outBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
               val count = min(pcm.remaining(), maxRawSamples - rawSize)
               if (count > 0) {

@@ -2,7 +2,14 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,9 +51,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -87,6 +97,7 @@ fun MessageBubble(
   val isUser = message.role == "user"
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
+  val haptic = LocalHapticFeedback.current
   val coroutineScope = rememberCoroutineScope()
 
   var isTranslating by remember { mutableStateOf(false) }
@@ -108,15 +119,33 @@ fun MessageBubble(
     horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
   ) {
     if (isUser) {
+      val userBubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = 18.dp,
+        bottomEnd = 5.dp
+      )
       Column(
         modifier = Modifier
           .widthIn(max = 360.dp)
-          .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp))
-          .background(NeonPinkContainer)
+          .clip(userBubbleShape)
+          .background(
+            Brush.verticalGradient(
+              colors = listOf(
+                NeonPinkContainer,
+                NeonPinkContainer.copy(alpha = 0.82f)
+              )
+            )
+          )
           .border(
             1.dp,
-            NeonPinkPrimary.copy(alpha = 0.42f),
-            RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp)
+            Brush.verticalGradient(
+              colors = listOf(
+                NeonPinkPrimary.copy(alpha = 0.58f),
+                NeonPinkPrimary.copy(alpha = 0.24f)
+              )
+            ),
+            userBubbleShape
           )
           .padding(horizontal = 14.dp, vertical = 10.dp)
       ) {
@@ -173,10 +202,19 @@ fun MessageBubble(
         Column(
           modifier = Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(SurfaceCard.copy(alpha = 0.72f))
-            .border(1.dp, SurfaceHighlightBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(SurfaceCard.copy(alpha = 0.78f))
+            .border(
+              1.dp,
+              Brush.verticalGradient(
+                colors = listOf(
+                  SurfaceHighlightBorder.copy(alpha = 0.85f),
+                  SurfaceCardBorder.copy(alpha = 0.55f)
+                )
+              ),
+              RoundedCornerShape(18.dp)
+            )
+            .padding(horizontal = 13.dp, vertical = 11.dp)
         ) {
           if (!message.thinkingContent.isNullOrEmpty()) {
             ThinkingProcessCard(
@@ -225,6 +263,7 @@ fun MessageBubble(
           ) {
             IconButton(
               onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 clipboardManager.setText(AnnotatedString(message.content))
                 copiedMessage = true
                 Toast.makeText(
@@ -237,12 +276,21 @@ fun MessageBubble(
                 .minimumInteractiveComponentSize()
                 .testTag("copy_message_button")
             ) {
-              Icon(
-                imageVector = if (copiedMessage) Icons.Default.Check else Icons.Default.ContentCopy,
-                contentDescription = AppStrings.copyText(currentLanguage),
-                tint = if (copiedMessage) TurboActiveGreen else TextSecondary,
-                modifier = Modifier.size(16.dp)
-              )
+              AnimatedContent(
+                targetState = copiedMessage,
+                transitionSpec = {
+                  (fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.75f)) togetherWith
+                    (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.75f))
+                },
+                label = "copyMsgIcon"
+              ) { isCopied ->
+                Icon(
+                  imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                  contentDescription = AppStrings.copyText(currentLanguage),
+                  tint = if (isCopied) TurboActiveGreen else TextSecondary,
+                  modifier = Modifier.size(16.dp)
+                )
+              }
             }
 
             IconButton(
@@ -290,7 +338,7 @@ fun MessageBubble(
               ),
               modifier = Modifier
                 .minimumInteractiveComponentSize()
-                .heightIn(min = 34.dp)
+                .heightIn(min = 48.dp)
                 .testTag("translate_to_persian_button")
             ) {
               Row(

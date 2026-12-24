@@ -42,7 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +62,7 @@ import com.example.core.localization.AppStrings
 import com.example.core.model.ModelCapability
 import com.example.core.model.ModelMetadata
 import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioPageFrame
 import com.example.ui.components.StudioPillBadge
 import com.example.ui.components.StudioSectionHeader
@@ -88,7 +89,7 @@ fun ModelsHubScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
-  val uiState by viewModel.uiState.collectAsState()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val lang = uiState.appLanguage
   var selectedFilter by remember { mutableStateOf<ModelCapability?>(null) }
 
@@ -312,56 +313,33 @@ fun ModelsHubScreen(
 
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         if (filteredModels.isEmpty()) {
           item(key = "empty_models") {
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 36.dp, horizontal = 16.dp),
-              horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(56.dp)
-                  .clip(CircleShape)
-                  .background(NeonPinkPrimary.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-              ) {
-                Icon(Icons.Default.Memory, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(26.dp))
+            StudioEmptyState(
+              icon = Icons.Default.Memory,
+              title = if (lang == AppLanguage.FA) "مدلی با این فیلتر یافت نشد" else "No models match this filter",
+              description = if (lang == AppLanguage.FA) {
+                "فایل .gguf را از حافظهٔ گوشی انتخاب کنید تا با دسترسی دائمی ذخیره و با llama.cpp اجرا شود."
+              } else {
+                "Pick a .gguf file from storage to persist URI access and run directly via llama.cpp."
+              },
+              accent = NeonPinkPrimary,
+              action = {
+                OutlinedButton(
+                  onClick = { filePicker.launch(arrayOf("*/*")) },
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.65f)),
+                  modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                  Icon(Icons.Default.Add, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(AppStrings.importModel(lang), color = NeonPinkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
               }
-              Spacer(modifier = Modifier.height(12.dp))
-              Text(
-                text = if (lang == AppLanguage.FA) "مدلی با این فیلتر یافت نشد" else "No models match this filter",
-                color = TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-              )
-              Spacer(modifier = Modifier.height(4.dp))
-              Text(
-                text = if (lang == AppLanguage.FA) {
-                  "فایل .gguf را از حافظهٔ گوشی انتخاب کنید تا با دسترسی دائمی ذخیره و با llama.cpp اجرا شود."
-                } else {
-                  "Pick a .gguf file from storage to persist URI access and run directly via llama.cpp."
-                },
-                color = TextSecondary,
-                fontSize = 11.5.sp,
-                lineHeight = 18.sp,
-                textAlign = TextAlign.Center
-              )
-              Spacer(modifier = Modifier.height(12.dp))
-              OutlinedButton(
-                onClick = { filePicker.launch(arrayOf("*/*")) },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, NeonPinkPrimary.copy(alpha = 0.6f)),
-                modifier = Modifier.heightIn(min = 48.dp)
-              ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = NeonPinkPrimary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(AppStrings.importModel(lang), color = NeonPinkPrimary, fontSize = 12.sp)
-              }
-            }
+            )
           }
         }
 
@@ -403,7 +381,7 @@ private fun FilterChipItem(
 ) {
   Box(
     modifier = Modifier
-      .heightIn(min = 38.dp)
+      .heightIn(min = 48.dp)
       .clip(RoundedCornerShape(999.dp))
       .background(if (isSelected) NeonPinkContainer else SurfaceCard)
       .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(999.dp))

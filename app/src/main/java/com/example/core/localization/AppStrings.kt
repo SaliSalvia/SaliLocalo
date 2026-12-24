@@ -111,9 +111,9 @@ object AppStrings {
     "Write a Python script"
 
   fun promptImage(lang: AppLanguage) = if (lang == AppLanguage.FA)
-    "یک تصویر نئونی صورتی بکش"
+    "یک تصویر بنفش ویولت و نارنجی ذغالی بکش"
   else
-    "Draw a neon pink cyberpunk artwork"
+    "Draw a violet & glowing ember artwork"
 
   fun promptZip(lang: AppLanguage) = if (lang == AppLanguage.FA)
     "تحلیل ساختار فایل ZIP"

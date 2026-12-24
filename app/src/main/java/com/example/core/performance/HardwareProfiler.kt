@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
+import com.example.core.localization.AppLanguage
 import kotlin.math.roundToInt
 
 data class DetailedDeviceProfile(
@@ -40,7 +41,11 @@ data class DetailedDeviceProfile(
 )
 
 object HardwareProfiler {
-  fun profileDevice(context: Context): DetailedDeviceProfile {
+  fun profileDevice(
+    context: Context,
+    lang: AppLanguage = AppLanguage.FA
+  ): DetailedDeviceProfile {
+    val isFa = lang == AppLanguage.FA
     val appContext = context.applicationContext
     val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     val memInfo = ActivityManager.MemoryInfo()
@@ -56,14 +61,14 @@ object HardwareProfiler {
     val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     val topology = CpuTopologyDetector.detect(cores)
     val battery = readBatteryInfo(appContext)
-    val thermalDescription = readThermalDescription(appContext)
+    val thermalDescription = readThermalDescription(appContext, isFa)
 
     val modelName = Build.MODEL.takeIf(String::isNotBlank) ?: "Android device"
     val manufacturer = Build.MANUFACTURER.takeIf(String::isNotBlank)
       ?: Build.BRAND.takeIf(String::isNotBlank)
       ?: "Unknown"
-    val socName = detectSocName()
-    val abis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "نامشخص" }
+    val socName = detectSocName(isFa)
+    val abis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { if (isFa) "نامشخص" else "Unknown" }
 
     val vulkanSupported = try {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
@@ -80,9 +85,12 @@ object HardwareProfiler {
     val availableRamMb = memInfo.availMem / (1024L * 1024L)
     val recommendedModel = when {
       totalRamMb >= 10_000L && availableRamMb >= 4_000L ->
-        "۳B–۴B Q4 برای پیش‌فرض؛ ۷B فقط پس از پیش‌بررسی حافظه"
-      totalRamMb >= 7_000L -> "۳B Q4 پیشنهادی؛ ۷B–۸B Q3 فقط با mmap، بستن برنامه‌های دیگر و انتظار سرعت پایین"
-      else -> "۱B–۲B Q4"
+        if (isFa) "۳B–۴B Q4 برای پیش‌فرض؛ ۷B فقط پس از پیش‌بررسی حافظه"
+        else "3B–4B Q4 default; 7B–8B only after RAM preflight check"
+      totalRamMb >= 7_000L ->
+        if (isFa) "۳B Q4 پیشنهادی؛ ۷B–۸B Q3 فقط با mmap، بستن برنامه‌های دیگر و انتظار سرعت پایین"
+        else "3B Q4 recommended; 7B–8B Q3 with mmap and background apps closed"
+      else -> if (isFa) "۱B–۲B Q4" else "1B–2B Q4"
     }
     val recommendedContext = when {
       availableRamMb < 1_500L -> 1024
@@ -98,7 +106,7 @@ object HardwareProfiler {
       totalCores = cores,
       performanceCores = topology.performanceCores,
       efficiencyCores = topology.efficiencyCores,
-      gpuModel = "از API عمومی اندروید قابل‌تشخیص نیست",
+      gpuModel = if (isFa) "از API عمومی اندروید قابل‌تشخیص نیست" else "Not exposed via public Android API",
       vulkanSupported = vulkanSupported,
       openClSupported = openClSupported,
       totalRamGb = (totalRamGb * 10).roundToInt() / 10f,
@@ -110,13 +118,21 @@ object HardwareProfiler {
       batteryLevel = battery.first,
       batteryTempCelsius = battery.second,
       recommendedLlmSize = recommendedModel,
-      recommendedQuant = "Q4_K_M یا Q4_0؛ انتخاب نهایی با آزمون مدل روی دستگاه",
+      recommendedQuant = if (isFa) {
+        "Q4_K_M یا Q4_0؛ انتخاب نهایی با آزمون مدل روی دستگاه"
+      } else {
+        "Q4_K_M or Q4_0; verify final choice with on-device benchmark"
+      },
       recommendedContext = recommendedContext,
-      recommendedBackend = "CPU/ARM64 به‌عنوان مسیر امن؛ GPU فقط پس از شناسایی و بنچمارک runtime"
+      recommendedBackend = if (isFa) {
+        "CPU/ARM64 به‌عنوان مسیر امن؛ GPU فقط پس از شناسایی و بنچمارک runtime"
+      } else {
+        "CPU/ARM64 safe default (DotProd+FP16); GPU only after verified benchmark"
+      }
     )
   }
 
-  private fun detectSocName(): String {
+  private fun detectSocName(isFa: Boolean): String {
     val systemSoc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL)
         .filter(String::isNotBlank)
@@ -124,7 +140,9 @@ object HardwareProfiler {
     } else {
       ""
     }
-    return systemSoc.ifBlank { Build.HARDWARE.takeIf(String::isNotBlank) ?: "SoC نامشخص" }
+    return systemSoc.ifBlank {
+      Build.HARDWARE.takeIf(String::isNotBlank) ?: if (isFa) "SoC نامشخص" else "Unknown SoC"
+    }
   }
 
   private fun readBatteryInfo(context: Context): Pair<Int, Float?> {
@@ -142,21 +160,21 @@ object HardwareProfiler {
     return batteryLevel to batteryTemp
   }
 
-  private fun readThermalDescription(context: Context): String {
+  private fun readThermalDescription(context: Context, isFa: Boolean): String {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      return "شدت حرارتی سیستم از API عمومی در دسترس نیست"
+      return if (isFa) "شدت حرارتی سیستم از API عمومی در دسترس نیست" else "System thermal API unavailable"
     }
     val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-      ?: return "وضعیت حرارتی نامشخص"
+      ?: return if (isFa) "وضعیت حرارتی نامشخص" else "Thermal status unknown"
     return when (powerManager.currentThermalStatus) {
-      PowerManager.THERMAL_STATUS_NONE -> "سیستم: عادی"
-      PowerManager.THERMAL_STATUS_LIGHT -> "سیستم: کم"
-      PowerManager.THERMAL_STATUS_MODERATE -> "سیستم: متوسط"
-      PowerManager.THERMAL_STATUS_SEVERE -> "سیستم: شدید"
-      PowerManager.THERMAL_STATUS_CRITICAL -> "سیستم: بحرانی"
-      PowerManager.THERMAL_STATUS_EMERGENCY -> "سیستم: اضطراری"
-      PowerManager.THERMAL_STATUS_SHUTDOWN -> "سیستم: خاموشی حرارتی"
-      else -> "وضعیت حرارتی نامشخص"
+      PowerManager.THERMAL_STATUS_NONE -> if (isFa) "سیستم: عادی" else "System: Normal"
+      PowerManager.THERMAL_STATUS_LIGHT -> if (isFa) "سیستم: کم" else "System: Light"
+      PowerManager.THERMAL_STATUS_MODERATE -> if (isFa) "سیستم: متوسط" else "System: Moderate"
+      PowerManager.THERMAL_STATUS_SEVERE -> if (isFa) "سیستم: شدید" else "System: Severe"
+      PowerManager.THERMAL_STATUS_CRITICAL -> if (isFa) "سیستم: بحرانی" else "System: Critical"
+      PowerManager.THERMAL_STATUS_EMERGENCY -> if (isFa) "سیستم: اضطراری" else "System: Emergency"
+      PowerManager.THERMAL_STATUS_SHUTDOWN -> if (isFa) "سیستم: خاموشی حرارتی" else "System: Thermal shutdown"
+      else -> if (isFa) "وضعیت حرارتی نامشخص" else "Thermal status unknown"
     }
   }
 }

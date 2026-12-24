@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.AppStrings
+import com.example.ui.theme.EmberGlow
+import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.NeonPinkLight
 import com.example.ui.theme.NeonPinkPrimary
 import com.example.ui.theme.ReasoningBorder
@@ -77,10 +79,10 @@ fun ThinkingProcessCard(
   val pulseAlpha = if (isStreaming) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val animatedAlpha by infiniteTransition.animateFloat(
-      initialValue = 0.4f,
+      initialValue = 0.45f,
       targetValue = 1.0f,
       animationSpec = infiniteRepeatable(
-        animation = tween(800, easing = FastOutSlowInEasing),
+        animation = tween(750, easing = FastOutSlowInEasing),
         repeatMode = RepeatMode.Reverse
       ),
       label = "pulseAlpha"
@@ -93,13 +95,14 @@ fun ThinkingProcessCard(
   val durationSeconds = remember(durationMs) {
     String.format(Locale.US, "%.1f", durationMs / 1000f)
   }
+  val activeAccent = if (isStreaming) EmberOrange else NeonPinkPrimary
 
   Column(
     modifier = modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(14.dp))
       .background(ReasoningBoxBg)
-      .border(1.dp, if (isStreaming) NeonPinkPrimary.copy(alpha = 0.55f) else ReasoningBorder, RoundedCornerShape(14.dp))
+      .border(1.dp, if (isStreaming) EmberOrange.copy(alpha = 0.6f) else ReasoningBorder, RoundedCornerShape(14.dp))
       .padding(horizontal = 12.dp, vertical = 6.dp)
   ) {
     // Accessible >= 48dp header row
@@ -120,13 +123,13 @@ fun ThinkingProcessCard(
           modifier = Modifier
             .size(30.dp)
             .clip(CircleShape)
-            .background(NeonPinkPrimary.copy(alpha = 0.15f)),
+            .background(activeAccent.copy(alpha = 0.16f)),
           contentAlignment = Alignment.Center
         ) {
           Icon(
             imageVector = if (isStreaming) Icons.Default.AutoAwesome else Icons.Default.Psychology,
             contentDescription = AppStrings.modelThinkingProcess(currentLanguage),
-            tint = NeonPinkPrimary,
+            tint = activeAccent,
             modifier = Modifier
               .size(16.dp)
               .then(if (isStreaming) Modifier.alpha(pulseAlpha) else Modifier)
@@ -142,7 +145,7 @@ fun ThinkingProcessCard(
             } else {
               AppStrings.thinkingDuration(currentLanguage, durationSeconds)
             },
-            color = if (isStreaming) NeonPinkLight else TextPrimary,
+            color = if (isStreaming) EmberGlow else TextPrimary,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold
           )

@@ -62,6 +62,7 @@ std::atomic<bool>       g_backend_ready{false};
 int                     g_last_status = 0; // 0 = completed, 1 = cancelled
 
 // Last-run statistics: [promptTokens, promptMs, genTokens, genMs, tokensPerSec]
+std::mutex              g_stats_mutex;
 float                   g_stats[5] = {0, 0, 0, 0, 0};
 
 // Token sequence currently stored in the KV cache (prompt + generated tokens)
@@ -279,6 +280,42 @@ jstring to_jstring_utf8(JNIEnv * env, const std::string & s) {
   return result;
 }
 
+// Safely converts any llama_token to its UTF-8 piece without truncating tokens > 256 bytes
+// (important for multi-byte Persian sequences and long code/JSON tokens).
+std::string token_to_piece_str(const llama_vocab * vocab, llama_token tok) {
+  char stack_buf[256];
+  const int n = llama_token_to_piece(vocab, tok, stack_buf,
+                                     static_cast<int32_t>(sizeof(stack_buf)), 0, false);
+  if (n > 0) {
+    return std::string(stack_buf, static_cast<size_t>(n));
+  }
+  if (n < 0) {
+    const int needed = -n;
+    std::string dyn(static_cast<size_t>(needed), '\0');
+    const int written = llama_token_to_piece(vocab, tok, &dyn[0], needed, 0, false);
+    if (written > 0) {
+      dyn.resize(static_cast<size_t>(written));
+      return dyn;
+    }
+  }
+  return std::string();
+}
+
+// Avoids double-BOS when the model's chat template already begins with the BOS token text.
+bool prompt_starts_with_bos(const llama_vocab * vocab, const std::string & prompt) {
+  const llama_token bos = llama_vocab_bos(vocab);
+  if (bos == LLAMA_TOKEN_NULL) {
+    return false;
+  }
+  char bos_buf[64];
+  const int n = llama_token_to_piece(vocab, bos, bos_buf, static_cast<int32_t>(sizeof(bos_buf)), 0, true);
+  if (n <= 0) {
+    return false;
+  }
+  return prompt.size() >= static_cast<size_t>(n) &&
+         std::memcmp(prompt.data(), bos_buf, static_cast<size_t>(n)) == 0;
+}
+
 void throw_runtime(JNIEnv * env, const std::string & msg) {
   LOGE("%s", msg.c_str());
   jclass cls = env->FindClass("java/lang/RuntimeException");
@@ -446,14 +483,17 @@ bool run_generation(JNIEnv * env,
 
   const llama_vocab * vocab = llama_model_get_vocab(g_model);
 
+  // Parse special tokens emitted by the chat template (<|im_start|>, <|eot_id|>, etc.)
+  // while avoiding a duplicate BOS token if the template already begins with one.
+  const bool add_bos = !prompt_starts_with_bos(vocab, prompt);
   int32_t n_prompt = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
-                                    nullptr, 0, true, false);
+                                    nullptr, 0, add_bos, true);
   if (n_prompt < 0) {
     n_prompt = -n_prompt;
   }
   std::vector<llama_token> prompt_tokens(static_cast<size_t>(n_prompt));
   int32_t got = llama_tokenize(vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()),
-                               prompt_tokens.data(), n_prompt, true, false);
+                               prompt_tokens.data(), n_prompt, add_bos, true);
   if (got < 0) {
     throw_runtime(env, "tokenize failed");
     return false;
@@ -594,12 +634,10 @@ bool run_generation(JNIEnv * env,
       return finish(true);
     }
 
-    char piece_buf[256];
-    const int n_piece = llama_token_to_piece(vocab, tok, piece_buf,
-                                             static_cast<int32_t>(sizeof(piece_buf)), 0, false);
-    if (n_piece > 0) {
-      pending_utf8.append(piece_buf, static_cast<size_t>(n_piece));
-      out_text.append(piece_buf, static_cast<size_t>(n_piece));
+    const std::string piece = token_to_piece_str(vocab, tok);
+    if (!piece.empty()) {
+      pending_utf8.append(piece);
+      out_text.append(piece);
       const size_t complete = utf8_complete_prefix(pending_utf8);
       if (complete > 0 && cb_obj != nullptr && on_token != nullptr) {
         jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
@@ -832,12 +870,10 @@ bool run_generation_vision(JNIEnv * env,
       return true;
     }
 
-    char piece_buf[256];
-    const int n_piece = llama_token_to_piece(vocab, tok, piece_buf,
-                                             static_cast<int32_t>(sizeof(piece_buf)), 0, false);
-    if (n_piece > 0) {
-      pending_utf8.append(piece_buf, static_cast<size_t>(n_piece));
-      out_text.append(piece_buf, static_cast<size_t>(n_piece));
+    const std::string piece = token_to_piece_str(vocab, tok);
+    if (!piece.empty()) {
+      pending_utf8.append(piece);
+      out_text.append(piece);
       const size_t complete = utf8_complete_prefix(pending_utf8);
       if (complete > 0 && cb_obj != nullptr && on_token != nullptr) {
         jstring js = to_jstring_utf8(env, pending_utf8.substr(0, complete));
@@ -1079,9 +1115,14 @@ Java_com_example_core_llm_NativeLlama_nativeLastRunStatus(JNIEnv *, jclass) {
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_core_llm_NativeLlama_nativeLastStats(JNIEnv * env, jclass) {
+  float copy[5];
+  {
+    std::lock_guard<std::mutex> lock(g_stats_mutex);
+    std::memcpy(copy, g_stats, sizeof(copy));
+  }
   jfloatArray out = env->NewFloatArray(5);
   if (out != nullptr) {
-    env->SetFloatArrayRegion(out, 0, 5, g_stats);
+    env->SetFloatArrayRegion(out, 0, 5, copy);
   }
   return out;
 }
@@ -1140,7 +1181,10 @@ Java_com_example_core_llm_NativeLlama_nativeGenerate(
 
   g_cancel.store(false, std::memory_order_relaxed);
   g_last_status = 0;
-  g_stats[0] = g_stats[1] = g_stats[2] = g_stats[3] = g_stats[4] = 0;
+  {
+    std::lock_guard<std::mutex> stats_lock(g_stats_mutex);
+    g_stats[0] = g_stats[1] = g_stats[2] = g_stats[3] = g_stats[4] = 0;
+  }
 
   {
     std::lock_guard<std::mutex> model_lock(g_model_mutex);
@@ -1216,13 +1260,16 @@ Java_com_example_core_llm_NativeLlama_nativeGenerate(
   }
 
   g_last_status = completed ? 0 : 1;
-  g_stats[0] = static_cast<float>(stats.prompt_tokens);
-  g_stats[1] = static_cast<float>(stats.prompt_ms);
-  g_stats[2] = static_cast<float>(stats.gen_tokens);
-  g_stats[3] = static_cast<float>(stats.gen_ms);
-  g_stats[4] = stats.gen_ms > 0.0
-                   ? static_cast<float>(stats.gen_tokens * 1000.0 / stats.gen_ms)
-                   : 0.0f;
+  {
+    std::lock_guard<std::mutex> stats_lock(g_stats_mutex);
+    g_stats[0] = static_cast<float>(stats.prompt_tokens);
+    g_stats[1] = static_cast<float>(stats.prompt_ms);
+    g_stats[2] = static_cast<float>(stats.gen_tokens);
+    g_stats[3] = static_cast<float>(stats.gen_ms);
+    g_stats[4] = stats.gen_ms > 0.0
+                     ? static_cast<float>(stats.gen_tokens * 1000.0 / stats.gen_ms)
+                     : 0.0f;
+  }
 
   return to_jstring_utf8(env, out_text);
 }
@@ -1462,7 +1509,10 @@ Java_com_example_core_llm_NativeLlama_nativeGenerateVision(
 
   g_cancel.store(false, std::memory_order_relaxed);
   g_last_status = 0;
-  g_stats[0] = g_stats[1] = g_stats[2] = g_stats[3] = g_stats[4] = 0;
+  {
+    std::lock_guard<std::mutex> stats_lock(g_stats_mutex);
+    g_stats[0] = g_stats[1] = g_stats[2] = g_stats[3] = g_stats[4] = 0;
+  }
 
   {
     std::lock_guard<std::mutex> model_lock(g_model_mutex);
@@ -1542,13 +1592,16 @@ Java_com_example_core_llm_NativeLlama_nativeGenerateVision(
   }
 
   g_last_status = completed ? 0 : 1;
-  g_stats[0] = static_cast<float>(stats.prompt_tokens);
-  g_stats[1] = static_cast<float>(stats.prompt_ms);
-  g_stats[2] = static_cast<float>(stats.gen_tokens);
-  g_stats[3] = static_cast<float>(stats.gen_ms);
-  g_stats[4] = stats.gen_ms > 0.0
-                   ? static_cast<float>(stats.gen_tokens * 1000.0 / stats.gen_ms)
-                   : 0.0f;
+  {
+    std::lock_guard<std::mutex> stats_lock(g_stats_mutex);
+    g_stats[0] = static_cast<float>(stats.prompt_tokens);
+    g_stats[1] = static_cast<float>(stats.prompt_ms);
+    g_stats[2] = static_cast<float>(stats.gen_tokens);
+    g_stats[3] = static_cast<float>(stats.gen_ms);
+    g_stats[4] = stats.gen_ms > 0.0
+                     ? static_cast<float>(stats.gen_tokens * 1000.0 / stats.gen_ms)
+                     : 0.0f;
+  }
 
   return to_jstring_utf8(env, out_text);
 }

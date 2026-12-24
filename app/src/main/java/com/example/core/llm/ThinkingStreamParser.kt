@@ -93,12 +93,17 @@ class ThinkingStreamParser {
    */
   private fun safePrefixLength(text: String, markers: List<String>): Int {
     val maxHold = markers.maxOf { it.length } - 1
+    // Fast path: none of our markers can match if '<' does not appear in the buffer.
+    if (text.indexOf('<') < 0) return text.length
     val holdFrom = (text.length - maxHold).coerceAtLeast(0)
-    // Find the earliest position from which some marker could still match.
+    // Find the earliest position from which some marker could still match without allocating substrings.
     for (pos in holdFrom until text.length) {
-      val tail = text.substring(pos)
-      if (markers.any { it.startsWith(tail) }) {
-        return pos
+      if (text[pos] != '<') continue
+      val tailLen = text.length - pos
+      for (m in markers) {
+        if (tailLen <= m.length && m.regionMatches(0, text, pos, tailLen)) {
+          return pos
+        }
       }
     }
     return text.length

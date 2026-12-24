@@ -1,5 +1,7 @@
 package com.example.core.llm
 
+import com.example.core.localization.AppLanguage
+
 /**
  * Pure planning logic for long-conversation compaction.
  *
@@ -52,18 +54,31 @@ object ConversationCompactor {
     )
   }
 
-  /** Persian summarization prompt folding the aged turns plus the previous summary. */
-  fun buildSummaryPrompt(aged: List<MessageRef>, previousSummary: String?): String {
+  /** Summarization prompt folding aged turns plus the previous summary in FA or EN. */
+  fun buildSummaryPrompt(
+    aged: List<MessageRef>,
+    previousSummary: String?,
+    language: AppLanguage = AppLanguage.FA
+  ): String {
+    val isFa = language == AppLanguage.FA
     val sb = StringBuilder()
-    sb.append("شما دستیار خلاصه‌سازی گفت‌وگو هستید. نکات کلیدی گفت‌وگوی زیر را در حداکثر ۲۵۰ واژه به فارسی خلاصه کن؛ نام‌ها، اعداد و تصمیم‌های مهم را حفظ کن. فقط خلاصه را بنویس.\n\n")
-    previousSummary?.takeIf { it.isNotBlank() }?.let {
-      sb.append("[خلاصهٔ قبلی گفت‌وگو]\n").append(it.take(4_000)).append("\n\n")
+    if (isFa) {
+      sb.append("شما دستیار خلاصه‌سازی گفت‌وگو هستید. نکات کلیدی گفت‌وگوی زیر را در حداکثر ۲۵۰ واژه به فارسی خلاصه کن؛ نام‌ها، اعداد و تصمیم‌های مهم را حفظ کن. فقط خلاصه را بنویس.\n\n")
+      previousSummary?.takeIf { it.isNotBlank() }?.let {
+        sb.append("[خلاصهٔ قبلی گفت‌وگو]\n").append(it.take(4_000)).append("\n\n")
+      }
+      sb.append("[پیام‌های قدیمی گفت‌وگو]\n")
+    } else {
+      sb.append("You are a conversation summarization assistant. Summarize the key facts, names, numbers, and decisions from the conversation below in under 250 words. Output only the summary.\n\n")
+      previousSummary?.takeIf { it.isNotBlank() }?.let {
+        sb.append("[Previous Summary]\n").append(it.take(4_000)).append("\n\n")
+      }
+      sb.append("[Older Messages]\n")
     }
-    sb.append("[پیام‌های قدیمی گفت‌وگو]\n")
     var budget = 12_000
     for (m in aged) {
       if (budget <= 0) break
-      val line = "«${m.role}»: ${m.content}"
+      val line = if (isFa) "«${m.role}»: ${m.content}" else "${m.role}: ${m.content}"
       sb.append(line.take(budget)).append('\n')
       budget -= line.length
     }

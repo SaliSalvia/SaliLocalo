@@ -36,7 +36,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,24 +79,24 @@ fun ImageHubScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
-  val uiState by viewModel.uiState.collectAsState()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val lang = uiState.appLanguage
   val context = LocalContext.current
 
   var promptText by remember(lang) {
     mutableStateOf(
       if (lang == AppLanguage.FA) {
-        "پرتره هوش مصنوعی با خطوط نئونی صورتی و پس‌زمینه سایبرپانک تاریک"
+        "گوی هوشمند با نورپردازی بنفش ویولت و شعلهٔ نارنجی ذغالی روی پس‌زمینه مشکی کربنی"
       } else {
-        "Neon pink cyberpunk orb with geometric light beams"
+        "Electric violet and glowing ember geometric orb on carbon black"
       }
     )
   }
-  var selectedStyle by remember { mutableStateOf("Cyberpunk Dark Pink") }
+  var selectedStyle by remember { mutableStateOf("Violet & Ember") }
   var steps by remember { mutableFloatStateOf(15f) }
 
   val styles = listOf(
-    "Cyberpunk Dark Pink",
+    "Violet & Ember",
     "Anime / Manga Style",
     "Photorealistic 8K",
     "Digital Art & 3D Render",
@@ -173,7 +173,7 @@ fun ImageHubScreen(
           val isSelected = style == selectedStyle
           Box(
             modifier = Modifier
-              .heightIn(min = 38.dp)
+              .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(999.dp))
               .background(if (isSelected) NeonPinkContainer else SurfaceCard)
               .border(1.dp, if (isSelected) NeonPinkPrimary else SurfaceCardBorder, RoundedCornerShape(999.dp))
@@ -353,7 +353,7 @@ fun ImageHubScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
                   modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(NeonPinkContainer)
                     .border(1.dp, NeonPinkPrimary.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
@@ -380,6 +380,7 @@ fun ImageHubScreen(
           }
         }
       }
+      Spacer(modifier = Modifier.height(20.dp))
     }
   }
 }

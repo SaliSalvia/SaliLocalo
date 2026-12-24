@@ -19,20 +19,21 @@ class TokenBatcher(
   private val batchIntervalMs: Long = 30L,
   private val onFlush: (deltaText: String, accumulatedText: String) -> Unit
 ) {
+  private val lock = Any()
   private val buffer = StringBuilder()
   private val fullAccumulated = StringBuilder()
   private var flushJob: Job? = null
 
   fun appendToken(token: String) {
-    synchronized(buffer) {
+    if (token.isEmpty()) return
+    synchronized(lock) {
       buffer.append(token)
       fullAccumulated.append(token)
-    }
-
-    if (flushJob == null || flushJob?.isActive == false) {
-      flushJob = scope.launch {
-        delay(batchIntervalMs)
-        flushNow()
+      if (flushJob == null || flushJob?.isActive == false) {
+        flushJob = scope.launch {
+          delay(batchIntervalMs)
+          flushNow()
+        }
       }
     }
   }
@@ -40,25 +41,31 @@ class TokenBatcher(
   fun flushNow() {
     val delta: String
     val currentFull: String
-    synchronized(buffer) {
-      if (buffer.isEmpty()) return
+    synchronized(lock) {
+      if (buffer.isEmpty()) {
+        flushJob = null
+        return
+      }
       delta = buffer.toString()
       currentFull = fullAccumulated.toString()
       buffer.clear()
+      flushJob = null
     }
     onFlush(delta, currentFull)
   }
 
   fun reset() {
-    synchronized(buffer) {
+    val jobToCancel: Job?
+    synchronized(lock) {
       buffer.clear()
       fullAccumulated.clear()
+      jobToCancel = flushJob
+      flushJob = null
     }
-    flushJob?.cancel()
-    flushJob = null
+    jobToCancel?.cancel()
   }
 
-  fun getAccumulated(): String = synchronized(buffer) {
+  fun getAccumulated(): String = synchronized(lock) {
     fullAccumulated.toString()
   }
 }

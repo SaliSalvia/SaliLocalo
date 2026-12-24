@@ -95,31 +95,45 @@ class LocalRagEngine {
   }
 
   suspend fun retrieve(query: String, topK: Int = 3): List<RetrievalResult> = withContext(Dispatchers.Default) {
-    if (records.isEmpty()) return@withContext emptyList()
     val queryTokens = SearchTextNormalizer.tokenize(query).distinct()
     if (queryTokens.isEmpty()) return@withContext emptyList()
 
     val scored = synchronized(records) {
       val n = records.size
+      if (n == 0) return@withContext emptyList()
       val avgLen = (records.sumOf { it.tokenCount }.toFloat() / n).coerceAtLeast(1f)
-      records.map { rec ->
-        var score = 0f
-        for (term in queryTokens) {
-          val tf = rec.termFreqs[term] ?: 0
-          if (tf == 0) continue
-          val df = docFreq[term] ?: 0
-          if (df == 0) continue
-          val idf = ln(1f + (n - df + 0.5f) / (df + 0.5f))
-          val lenNorm = k1 * (1f - b + b * (rec.tokenCount / avgLen))
-          score += idf * (tf * (k1 + 1f)) / (tf + lenNorm)
-        }
-        RetrievalResult(rec.chunk, score)
+      // Precompute IDF once per query term instead of recomputing ln() per chunk.
+      val activeTerms = ArrayList<String>(queryTokens.size)
+      val activeIdfs = FloatArray(queryTokens.size)
+      var activeCount = 0
+      for (term in queryTokens) {
+        val df = docFreq[term] ?: 0
+        if (df == 0) continue
+        activeTerms.add(term)
+        activeIdfs[activeCount++] = ln(1f + (n - df + 0.5f) / (df + 0.5f))
       }
+      if (activeCount == 0) return@withContext emptyList()
+
+      val baseLenNorm = k1 * (1f - b)
+      val bOverAvgLen = k1 * b / avgLen
+      val k1PlusOne = k1 + 1f
+      val results = ArrayList<RetrievalResult>()
+      for (rec in records) {
+        val lenNorm = baseLenNorm + bOverAvgLen * rec.tokenCount
+        var score = 0f
+        for (i in 0 until activeCount) {
+          val tf = rec.termFreqs[activeTerms[i]] ?: 0
+          if (tf == 0) continue
+          score += activeIdfs[i] * (tf * k1PlusOne) / (tf + lenNorm)
+        }
+        if (score > 0f) {
+          results.add(RetrievalResult(rec.chunk, score))
+        }
+      }
+      results
     }
 
-    scored.filter { it.similarityScore > 0f }
-      .sortedByDescending { it.similarityScore }
-      .take(topK)
+    scored.sortedByDescending { it.similarityScore }.take(topK)
   }
 
   fun getSummary(): RagIndexSummary = synchronized(records) {

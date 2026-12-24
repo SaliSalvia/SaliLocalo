@@ -54,11 +54,12 @@ class RealAsrEngine(
     val info = backend.modelInfo()
     val after = pssReader()
     isLoaded = true
-    loadedModelLabel = info.getOrNull(0)?.takeIf { it.isNotBlank() }
+    val label = info.getOrNull(0)?.takeIf { it.isNotBlank() }
       ?: labelHint?.takeIf { it.isNotBlank() }
       ?: "whisper model"
+    loadedModelLabel = label
     return LoadOutcome.Success(
-      modelLabel = loadedModelLabel!!,
+      modelLabel = label,
       memoryDeltaKb = if (pssBefore >= 0 && after >= 0) after - pssBefore else -1L
     )
   }

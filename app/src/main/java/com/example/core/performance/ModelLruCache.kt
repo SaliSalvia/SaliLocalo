@@ -32,15 +32,24 @@ class ModelLruCache(
   suspend fun evictIfNeeded(newModelMb: Int, currentFreeRamMb: Int): List<ModelMetadata> = mutex.withLock {
     val evicted = mutableListOf<ModelMetadata>()
     var currentOccupied = loadedInstances.values.sumOf { it.estimatedMemoryMb }
+    var estimatedFree = currentFreeRamMb
+    val safeHeadroomMb = (newModelMb * 1.15f).toInt()
 
-    // Evict least recently used models if limits exceeded
-    while ((lruOrder.size >= maxLoadedModelsCount || (currentOccupied + newModelMb) > maxTotalMemoryMb) && lruOrder.size > 1) {
+    // Evict least recently used models if slot count, total budget, or free RAM headroom is exceeded.
+    while (
+      lruOrder.isNotEmpty() &&
+      (lruOrder.size >= maxLoadedModelsCount ||
+        (currentOccupied + newModelMb) > maxTotalMemoryMb ||
+        (currentFreeRamMb > 0 && estimatedFree < safeHeadroomMb)) &&
+      (lruOrder.size > 1 || newModelMb > maxTotalMemoryMb / 2)
+    ) {
       val lruId = lruOrder.lastOrNull() ?: break
       val toEvict = loadedInstances.remove(lruId)
       lruOrder.remove(lruId)
       if (toEvict != null) {
         evicted.add(toEvict)
         currentOccupied -= toEvict.estimatedMemoryMb
+        estimatedFree += toEvict.estimatedMemoryMb
       }
     }
     evicted

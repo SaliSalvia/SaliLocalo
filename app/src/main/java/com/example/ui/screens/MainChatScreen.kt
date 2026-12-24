@@ -11,9 +11,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -91,7 +102,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,11 +112,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -163,16 +180,18 @@ fun MainChatScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
-  val uiState by viewModel.uiState.collectAsState()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val lang = uiState.appLanguage
   val isFa = lang == AppLanguage.FA
   val coroutineScope = rememberCoroutineScope()
   val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
   val listState = rememberLazyListState()
   val context = LocalContext.current
+  val haptic = LocalHapticFeedback.current
   val snackbarHostState = remember { SnackbarHostState() }
 
   var inputText by remember { mutableStateOf("") }
+  var isComposerFocused by remember { mutableStateOf(false) }
   var showAttachMenu by remember { mutableStateOf(false) }
   var ggufTargetSlot by remember { mutableStateOf("TEXT") }
   var searchQuery by remember { mutableStateOf("") }
@@ -200,6 +219,7 @@ fun MainChatScreen(
           notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
       }
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       viewModel.sendMessage(inputText)
       inputText = ""
     }
@@ -469,18 +489,31 @@ fun MainChatScreen(
                   .fillMaxWidth()
                   .padding(vertical = 3.dp)
                   .heightIn(min = 48.dp)
-                  .clip(RoundedCornerShape(11.dp))
-                  .background(if (isSelected) SurfaceCard else Color.Transparent)
-                  .border(1.dp, if (isSelected) NeonPinkPrimary else Color.Transparent, RoundedCornerShape(11.dp))
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(if (isSelected) NeonPinkContainer.copy(alpha = 0.65f) else Color.Transparent)
+                  .border(
+                    1.dp,
+                    if (isSelected) NeonPinkPrimary.copy(alpha = 0.45f) else Color.Transparent,
+                    RoundedCornerShape(12.dp)
+                  )
                   .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     viewModel.selectSession(session)
                     viewModel.switchScreen(AppScreen.CHAT)
                     coroutineScope.launch { drawerState.close() }
                   }
-                  .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                  .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
               ) {
+                Box(
+                  modifier = Modifier
+                    .width(3.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isSelected) BrandAccentBrush else SolidColor(Color.Transparent))
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                   text = session.title,
                   color = if (isSelected) NeonPinkLight else TextSecondary,
@@ -630,37 +663,19 @@ fun MainChatScreen(
               )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Box(
-                modifier = Modifier
-                  .size(30.dp)
-                  .clip(RoundedCornerShape(9.dp))
-                  .background(BrandAccentBrush),
-                contentAlignment = Alignment.Center
-              ) {
-                Icon(
-                  Icons.Default.AutoAwesome,
-                  contentDescription = null,
-                  tint = BackgroundPitchBlack,
-                  modifier = Modifier.size(17.dp)
-                )
-              }
-              Spacer(modifier = Modifier.width(7.dp))
-              Column {
-                Text(
-                  text = AppStrings.appTitle(lang),
-                  color = TextPrimary,
-                  fontSize = 14.sp,
-                  fontWeight = FontWeight.Bold,
-                  fontFamily = SaliBrandFontFamily,
-                  letterSpacing = 0.2.sp
-                )
-                Text(
-                  text = if (isFa) "هوش مصنوعی آفلاین" else "Offline AI",
-                  color = TextTertiary,
-                  fontSize = 9.5.sp
-                )
-              }
+            Box(
+              modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(BrandAccentBrush),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                Icons.Default.AutoAwesome,
+                contentDescription = AppStrings.appTitle(lang),
+                tint = BackgroundPitchBlack,
+                modifier = Modifier.size(18.dp)
+              )
             }
 
             Spacer(modifier = Modifier.width(4.dp))
@@ -825,16 +840,19 @@ fun MainChatScreen(
               )
               Row(
                 modifier = Modifier
-                  .heightIn(min = 44.dp)
-                  .clip(RoundedCornerShape(12.dp))
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(13.dp))
                   .background(background)
                   .border(
                     1.dp,
-                    if (isSelected) NeonPinkPrimary.copy(alpha = 0.8f) else SurfaceCardBorder,
-                    RoundedCornerShape(12.dp)
+                    if (isSelected) NeonPinkPrimary.copy(alpha = 0.85f) else SurfaceCardBorder,
+                    RoundedCornerShape(13.dp)
                   )
-                  .clickable { viewModel.switchScreen(screen) }
-                  .padding(horizontal = 11.dp, vertical = 8.dp)
+                  .clickable {
+                    if (!isSelected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.switchScreen(screen)
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
                   .testTag("nav_${screen.name.lowercase()}"),
                 verticalAlignment = Alignment.CenterVertically
               ) {
@@ -851,6 +869,15 @@ fun MainChatScreen(
                   fontSize = 11.5.sp,
                   fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 )
+                if (isSelected) {
+                  Spacer(modifier = Modifier.width(5.dp))
+                  Box(
+                    modifier = Modifier
+                      .size(5.dp)
+                      .clip(CircleShape)
+                      .background(HyperOsOrange)
+                  )
+                }
               }
             }
           }
@@ -955,14 +982,29 @@ fun MainChatScreen(
                       .size(48.dp)
                       .clip(CircleShape)
                       .background(SurfaceObsidianElevated)
-                      .border(1.dp, SurfaceCardBorder, CircleShape)
+                      .border(
+                        1.dp,
+                        if (uiState.attachedFiles.isNotEmpty()) HyperOsOrange.copy(alpha = 0.7f) else SurfaceCardBorder,
+                        CircleShape
+                      )
                       .testTag("attach_menu_button")
                   ) {
                     Icon(
                       imageVector = Icons.Default.Add,
                       contentDescription = AppStrings.attachFile(lang),
-                      tint = NeonPinkPrimary,
+                      tint = if (uiState.attachedFiles.isNotEmpty()) HyperOsOrange else NeonPinkPrimary,
                       modifier = Modifier.size(21.dp)
+                    )
+                  }
+                  if (uiState.attachedFiles.isNotEmpty()) {
+                    Box(
+                      modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(HyperOsOrange)
+                        .border(1.5.dp, SurfaceObsidian, CircleShape)
                     )
                   }
 
@@ -1033,11 +1075,12 @@ fun MainChatScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                val inputBorder by animateColorAsState(
-                  targetValue = if (inputText.isNotBlank()) NeonPinkPrimary.copy(alpha = 0.65f) else SurfaceCardBorder,
-                  animationSpec = tween(180),
-                  label = "inputBorder"
-                )
+                val isComposerActive = isComposerFocused || inputText.isNotBlank()
+                val inputBorderBrush = if (isComposerActive) {
+                  BrandAccentBrush
+                } else {
+                  SolidColor(SurfaceCardBorder)
+                }
 
                 Box(
                   modifier = Modifier
@@ -1045,7 +1088,7 @@ fun MainChatScreen(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(SurfaceObsidianElevated)
-                    .border(1.dp, inputBorder, RoundedCornerShape(24.dp))
+                    .border(if (isComposerActive) 1.5.dp else 1.dp, inputBorderBrush, RoundedCornerShape(24.dp))
                     .padding(horizontal = 15.dp, vertical = 12.dp),
                   contentAlignment = Alignment.CenterStart
                 ) {
@@ -1063,6 +1106,7 @@ fun MainChatScreen(
                     onValueChange = { inputText = it },
                     modifier = Modifier
                       .fillMaxWidth()
+                      .onFocusChanged { isComposerFocused = it.isFocused }
                       .testTag("chat_input_field"),
                     textStyle = TextStyle(
                       color = TextPrimary,
@@ -1078,39 +1122,57 @@ fun MainChatScreen(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                if (uiState.isStreaming || uiState.isGeneratingImage) {
-                  IconButton(
-                    onClick = { viewModel.stopGeneration() },
-                    modifier = Modifier
-                      .size(48.dp)
-                      .clip(CircleShape)
-                      .background(PerformanceBeastRed)
-                      .testTag("stop_generation_button")
-                  ) {
-                    Icon(
-                      imageVector = Icons.Default.Stop,
-                      contentDescription = AppStrings.stop(lang),
-                      tint = Color.White,
-                      modifier = Modifier.size(21.dp)
-                    )
-                  }
-                } else {
-                  val canSend = inputText.isNotBlank() || uiState.attachedFiles.isNotEmpty()
-                  IconButton(
-                    onClick = submitMessage,
-                    enabled = canSend,
-                    modifier = Modifier
-                      .size(48.dp)
-                      .clip(CircleShape)
-                      .background(if (canSend) NeonPinkPrimary else SurfaceCard)
-                      .testTag("send_button")
-                  ) {
-                    Icon(
-                      imageVector = Icons.AutoMirrored.Filled.Send,
-                      contentDescription = AppStrings.send(lang),
-                      tint = if (canSend) BackgroundPitchBlack else TextTertiary,
-                      modifier = Modifier.size(20.dp)
-                    )
+                val isBusy = uiState.isStreaming || uiState.isGeneratingImage
+                val canSend = inputText.isNotBlank() || uiState.attachedFiles.isNotEmpty()
+                AnimatedContent(
+                  targetState = isBusy,
+                  transitionSpec = {
+                    (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.82f)) togetherWith
+                      (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.82f))
+                  },
+                  label = "composerActionButton"
+                ) { busy ->
+                  if (busy) {
+                    IconButton(
+                      onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.stopGeneration()
+                      },
+                      modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(HyperOsOrange)
+                        .testTag("stop_generation_button")
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = AppStrings.stop(lang),
+                        tint = BackgroundPitchBlack,
+                        modifier = Modifier.size(21.dp)
+                      )
+                    }
+                  } else {
+                    IconButton(
+                      onClick = submitMessage,
+                      enabled = canSend,
+                      modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) BrandAccentBrush else SolidColor(SurfaceCard))
+                        .border(
+                          1.dp,
+                          if (canSend) NeonPinkLight.copy(alpha = 0.45f) else SurfaceCardBorder,
+                          CircleShape
+                        )
+                        .testTag("send_button")
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = AppStrings.send(lang),
+                        tint = if (canSend) BackgroundPitchBlack else TextTertiary,
+                        modifier = Modifier.size(20.dp)
+                      )
+                    }
                   }
                 }
               }
@@ -1124,10 +1186,35 @@ fun MainChatScreen(
           .fillMaxSize()
           .padding(innerPadding)
           .background(CanvasAmbientGradient)
+          .drawBehind {
+            drawCircle(
+              brush = Brush.radialGradient(
+                colors = listOf(NeonPinkPrimary.copy(alpha = 0.11f), Color.Transparent),
+                center = Offset(size.width * 0.2f, size.height * 0.12f),
+                radius = size.maxDimension * 0.5f
+              ),
+              radius = size.maxDimension * 0.5f,
+              center = Offset(size.width * 0.2f, size.height * 0.12f)
+            )
+            drawCircle(
+              brush = Brush.radialGradient(
+                colors = listOf(HyperOsOrange.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(size.width * 0.85f, size.height * 0.82f),
+                radius = size.maxDimension * 0.45f
+              ),
+              radius = size.maxDimension * 0.45f,
+              center = Offset(size.width * 0.85f, size.height * 0.82f)
+            )
+          }
       ) {
         AnimatedContent(
           targetState = uiState.currentScreen,
-          transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(110)) },
+          transitionSpec = {
+            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+            val layoutSign = if (isFa) -dir else dir
+            (fadeIn(tween(200)) + slideInHorizontally(tween(200)) { fullWidth -> (fullWidth / 14) * layoutSign }) togetherWith
+              (fadeOut(tween(130)) + slideOutHorizontally(tween(130)) { fullWidth -> -(fullWidth / 18) * layoutSign })
+          },
           label = "hubScreen"
         ) { screen ->
           when (screen) {
@@ -1152,30 +1239,48 @@ fun MainChatScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Top
                   ) {
+                    val heroPulse = rememberInfiniteTransition(label = "heroPulse")
+                    val ringScale by heroPulse.animateFloat(
+                      initialValue = 0.94f,
+                      targetValue = 1.07f,
+                      animationSpec = infiniteRepeatable(
+                        animation = tween(2200, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                      ),
+                      label = "heroRingScale"
+                    )
                     Box(
                       modifier = Modifier
-                        .size(86.dp)
+                        .size(96.dp)
+                        .graphicsLayer {
+                          scaleX = ringScale
+                          scaleY = ringScale
+                        }
                         .clip(CircleShape)
                         .background(
                           Brush.radialGradient(
-                            colors = listOf(NeonPinkPrimary.copy(alpha = 0.34f), Color.Transparent)
+                            colors = listOf(
+                              HyperOsOrange.copy(alpha = 0.24f),
+                              NeonPinkPrimary.copy(alpha = 0.28f),
+                              Color.Transparent
+                            )
                           )
                         ),
                       contentAlignment = Alignment.Center
                     ) {
                       Box(
                         modifier = Modifier
-                          .size(64.dp)
+                          .size(66.dp)
                           .clip(CircleShape)
                           .background(BrandAccentBrush)
-                          .border(1.dp, NeonPinkLight.copy(alpha = 0.6f), CircleShape),
+                          .border(1.dp, NeonPinkLight.copy(alpha = 0.65f), CircleShape),
                         contentAlignment = Alignment.Center
                       ) {
                         Icon(
                           imageVector = Icons.Default.AutoAwesome,
                           contentDescription = null,
                           tint = BackgroundPitchBlack,
-                          modifier = Modifier.size(31.dp)
+                          modifier = Modifier.size(32.dp)
                         )
                       }
                     }
@@ -1280,60 +1385,91 @@ fun MainChatScreen(
 
                     Column(
                       modifier = Modifier.fillMaxWidth(),
-                      verticalArrangement = Arrangement.spacedBy(8.dp)
+                      verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                      quickActions.forEach { item ->
-                        Surface(
-                          onClick = {
-                            when {
-                              item.targetScreen != null -> viewModel.switchScreen(item.targetScreen)
-                              item.opensTuning -> viewModel.toggleXiaomiTuning(true)
-                              else -> inputText = item.prompt
-                            }
-                          },
-                          shape = RoundedCornerShape(14.dp),
-                          color = SurfaceCard,
-                          border = BorderStroke(1.dp, SurfaceCardBorder),
-                          modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
+                      quickActions.chunked(2).forEach { rowItems ->
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                          Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                          ) {
-                            Box(
+                          rowItems.forEach { item ->
+                            Surface(
+                              onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                when {
+                                  item.targetScreen != null -> viewModel.switchScreen(item.targetScreen)
+                                  item.opensTuning -> viewModel.toggleXiaomiTuning(true)
+                                  else -> inputText = item.prompt
+                                }
+                              },
+                              shape = RoundedCornerShape(16.dp),
+                              color = SurfaceCard.copy(alpha = 0.9f),
+                              border = BorderStroke(
+                                1.dp,
+                                Brush.verticalGradient(
+                                  colors = listOf(
+                                    item.accent.copy(alpha = 0.35f),
+                                    SurfaceCardBorder.copy(alpha = 0.7f)
+                                  )
+                                )
+                              ),
                               modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(item.accent.copy(alpha = 0.12f)),
-                              contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .heightIn(min = 114.dp)
                             ) {
-                              Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = item.accent,
-                                modifier = Modifier.size(19.dp)
-                              )
+                              Column(
+                                modifier = Modifier.padding(13.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                              ) {
+                                Row(
+                                  modifier = Modifier.fillMaxWidth(),
+                                  horizontalArrangement = Arrangement.SpaceBetween,
+                                  verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                  Box(
+                                    modifier = Modifier
+                                      .size(36.dp)
+                                      .clip(RoundedCornerShape(11.dp))
+                                      .background(item.accent.copy(alpha = 0.14f))
+                                      .border(1.dp, item.accent.copy(alpha = 0.28f), RoundedCornerShape(11.dp)),
+                                    contentAlignment = Alignment.Center
+                                  ) {
+                                    Icon(
+                                      imageVector = item.icon,
+                                      contentDescription = null,
+                                      tint = item.accent,
+                                      modifier = Modifier.size(18.dp)
+                                    )
+                                  }
+                                  Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = TextTertiary,
+                                    modifier = Modifier.size(14.dp)
+                                  )
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Column {
+                                  Text(
+                                    text = item.title,
+                                    color = TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                  )
+                                  Spacer(modifier = Modifier.height(2.dp))
+                                  Text(
+                                    text = item.subtitle,
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                  )
+                                }
+                              }
                             }
-                            Spacer(modifier = Modifier.width(11.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                              Text(item.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                              Spacer(modifier = Modifier.height(1.dp))
-                              Text(
-                                text = item.subtitle,
-                                color = TextSecondary,
-                                fontSize = 10.5.sp,
-                                lineHeight = 15.sp,
-                                maxLines = 2
-                              )
-                            }
-                            Icon(
-                              Icons.AutoMirrored.Filled.ArrowForward,
-                              contentDescription = null,
-                              tint = TextTertiary,
-                              modifier = Modifier.size(15.dp)
-                            )
                           }
                         }
                       }
@@ -1496,20 +1632,23 @@ fun MainChatScreen(
           modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = 16.dp, bottom = 12.dp),
-          enter = fadeIn(),
-          exit = fadeOut()
+          enter = fadeIn(tween(150)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.72f),
+          exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.72f)
         ) {
           SmallFloatingActionButton(
             onClick = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               coroutineScope.launch {
                 val last = listState.layoutInfo.totalItemsCount - 1
                 if (last >= 0) listState.animateScrollToItem(last)
               }
             },
-            containerColor = NeonPinkPrimary,
-            contentColor = BackgroundPitchBlack,
+            shape = CircleShape,
+            containerColor = SurfaceCardAlt,
+            contentColor = NeonPinkLight,
             modifier = Modifier
               .size(48.dp)
+              .border(1.dp, BrandAccentBrush, CircleShape)
               .testTag("scroll_to_bottom_button")
           ) {
             Icon(
@@ -1589,7 +1728,7 @@ private fun LiveGenerationItem(
   viewModel: MainViewModel,
   currentLanguage: AppLanguage
 ) {
-  val live by viewModel.liveStream.collectAsState()
+  val live by viewModel.liveStream.collectAsStateWithLifecycle()
   val isFa = currentLanguage == AppLanguage.FA
 
   Column(
@@ -1598,20 +1737,50 @@ private fun LiveGenerationItem(
       .padding(horizontal = 14.dp, vertical = 6.dp)
   ) {
     Row(verticalAlignment = Alignment.Top) {
-      Box(
-        modifier = Modifier
-          .size(32.dp)
-          .clip(CircleShape)
-          .background(SurfaceObsidianElevated)
-          .border(1.dp, NeonPinkPrimary.copy(alpha = 0.7f), CircleShape),
-        contentAlignment = Alignment.Center
-      ) {
-        Icon(
-          Icons.Default.AutoAwesome,
-          contentDescription = null,
-          tint = NeonPinkPrimary,
-          modifier = Modifier.size(17.dp)
+      val haloPulse = rememberInfiniteTransition(label = "streamHalo")
+      val haloScale by haloPulse.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+          animation = tween(900, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse
+        ),
+        label = "streamHaloScale"
+      )
+      Box(contentAlignment = Alignment.Center) {
+        Box(
+          modifier = Modifier
+            .size(36.dp)
+            .graphicsLayer {
+              scaleX = haloScale
+              scaleY = haloScale
+            }
+            .clip(CircleShape)
+            .background(
+              Brush.radialGradient(
+                colors = listOf(
+                  HyperOsOrange.copy(alpha = 0.25f),
+                  NeonPinkPrimary.copy(alpha = 0.2f),
+                  Color.Transparent
+                )
+              )
+            )
         )
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(SurfaceObsidianElevated)
+            .border(1.dp, BrandAccentBrush, CircleShape),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            Icons.Default.AutoAwesome,
+            contentDescription = null,
+            tint = NeonPinkPrimary,
+            modifier = Modifier.size(16.dp)
+          )
+        }
       }
 
       Spacer(modifier = Modifier.width(10.dp))

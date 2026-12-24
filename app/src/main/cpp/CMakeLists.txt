@@ -40,15 +40,17 @@ set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_IS_DEV   OFF CACHE BOOL "" FORCE)
 set(WHISPER_CURL           OFF CACHE BOOL "" FORCE)
-# Cross-compiling for Android arm64-v8a (Redmi Note 14 Pro 4G / Helio G100-Ultra):
-# Cortex-A76 + Cortex-A55 natively support ARMv8.2-A DotProd (UDOT/SDOT) and FP16,
-# giving 2-3.5x faster Q4_0/Q4_K_M/Q8_0 inference, while lacking ARMv9 I8MM/SME (KleidiAI).
+# Cross-compiling for mid-range & high-end Android arm64-v8a devices:
+# Cortex-A76/A78/A710/A720/X-series natively support ARMv8.2-A DotProd (UDOT/SDOT)
+# and FP16, giving 2-3.5x faster Q4_0/Q4_K_M/Q8_0 inference.
+set(SALVIA_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "Target ARM64 march string")
 set(GGML_NATIVE          OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP          OFF CACHE BOOL "" FORCE)
 set(GGML_CPU_KLEIDIAI    OFF CACHE BOOL "" FORCE)
-set(GGML_CPU_ARM_ARCH    "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
-set(CMAKE_C_FLAGS_RELEASE   "${CMAKE_C_FLAGS_RELEASE} -O3 -march=armv8.2-a+dotprod+fp16")
-set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -march=armv8.2-a+dotprod+fp16")
+set(GGML_CPU_ARM_ARCH    "${SALVIA_ARM_ARCH}" CACHE STRING "" FORCE)
+set(SALVIA_OPT_FLAGS     "-O3 -fomit-frame-pointer -DNDEBUG -ffunction-sections -fdata-sections -march=${SALVIA_ARM_ARCH}")
+set(CMAKE_C_FLAGS_RELEASE   "${CMAKE_C_FLAGS_RELEASE} ${SALVIA_OPT_FLAGS}")
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} ${SALVIA_OPT_FLAGS}")
 # Static llama/ggml linked into one shared JNI library: a single .so in the APK.
 set(BUILD_SHARED_LIBS    OFF CACHE BOOL "" FORCE)
 
@@ -66,10 +68,11 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp ${CMAKE_CURRENT_BINARY_
 
 add_library(salvia_llama SHARED salvia_llama_jni.cpp salvia_whisper_jni.cpp)
 
-target_compile_options(salvia_llama PRIVATE -fvisibility=hidden -O3 -march=armv8.2-a+dotprod+fp16)
+target_compile_options(salvia_llama PRIVATE -fvisibility=hidden -O3 -fomit-frame-pointer -DNDEBUG -ffunction-sections -fdata-sections -march=${SALVIA_ARM_ARCH})
 # Never export symbols from the static third-party archives: both llama.cpp and
 # whisper.cpp embed ggml ABI details that must not interpose each other.
-target_link_options(salvia_llama PRIVATE "-Wl,--exclude-libs,ALL")
+# --gc-sections strips unused code from static archives to keep the APK lean.
+target_link_options(salvia_llama PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,--as-needed")
 
 find_library(log-lib log)
 target_link_libraries(salvia_llama PRIVATE llama whisper mtmd ${log-lib})

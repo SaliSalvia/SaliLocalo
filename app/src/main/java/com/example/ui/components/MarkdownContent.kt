@@ -3,8 +3,10 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -209,12 +211,13 @@ fun MarkdownContent(
           Row(
             modifier = Modifier
               .fillMaxWidth()
+              .height(IntrinsicSize.Min)
               .padding(vertical = 4.dp)
           ) {
             Box(
               modifier = Modifier
                 .width(3.dp)
-                .height(30.dp)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(2.dp))
                 .background(NeonPinkPrimary)
             )

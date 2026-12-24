@@ -291,16 +291,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun loadHardwareTelemetry() {
     viewModelScope.launch(Dispatchers.IO) {
+      val lang = _uiState.value.appLanguage
       val telem = XiaomiOptimizer.getTelemetry(getApplication())
-      val profile = HardwareProfiler.profileDevice(getApplication())
+      val profile = HardwareProfiler.profileDevice(getApplication(), lang)
       val mode = _uiState.value.performanceMode
-      val tuning = XiaomiOptimizer.getDeviceTuningProfile(mode)
+      val tuning = XiaomiOptimizer.getDeviceTuningProfile(mode, lang)
       val insights = SustainableTuner.getAdvisorInsights(
         currentModelName = _uiState.value.textSlotModel.modelName,
         contextLength = _uiState.value.activeContextTokens,
         threads = _uiState.value.generationParams.threads,
         tempCelsius = telem.batteryTempCelsius,
-        availRamGb = telem.availRamGb
+        availRamGb = telem.availRamGb,
+        lang = lang
       )
       val batteryIgnored = HyperOsSettingsHelper.isIgnoringBatteryOptimizations(getApplication())
       withContext(Dispatchers.Main) {
@@ -444,7 +446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // worker applies its own conservative priority inside the worker context.
     // The selected profile now changes both generation and prompt-ingestion worker counts.
     viewModelScope.launch(Dispatchers.IO) {
-      val tuning = XiaomiOptimizer.getDeviceTuningProfile(mode)
+      val tuning = XiaomiOptimizer.getDeviceTuningProfile(mode, _uiState.value.appLanguage)
       val updatedParams = _uiState.value.generationParams
         .copy(
           threads = tuning.generationThreads,
@@ -524,7 +526,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
       withContext(Dispatchers.Main) {
         _uiState.value = _uiState.value.copy(
-          attachedFiles = _uiState.value.attachedFiles + inspected,
+          attachedFiles = _uiState.value.attachedFiles.filterNot { it.uri == inspected.uri } + inspected,
           ragSummary = ragEngine.getSummary(),
           statusNotice = tr(
             "فایل ${inspected.fileName} نمایه شد و آماده تحلیل است.",
@@ -1340,7 +1342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     aged: List<ConversationCompactor.MessageRef>
   ): String? {
     val previous = compactionSummaries[sessionId]
-    val prompt = ConversationCompactor.buildSummaryPrompt(aged, previous)
+    val prompt = ConversationCompactor.buildSummaryPrompt(aged, previous, _uiState.value.appLanguage)
     val baseParams = _uiState.value.generationParams
     val params = baseParams.copy(
       maxTokens = 256.coerceAtMost(baseParams.maxTokens),
@@ -1513,7 +1515,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun executeOfflineImageGeneration(
     sessionId: Long,
     promptText: String,
-    artStyle: String = "Cyberpunk Dark Pink",
+    artStyle: String = "Violet & Ember",
     steps: Int = 15
   ) {
     val guardSnapshot = _uiState.value.resourceSnapshot
@@ -1630,6 +1632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     prefs.edit().putString("app_language", lang.name).apply()
     audioEngine.setPreferredLanguage(lang)
     _uiState.value = _uiState.value.copy(appLanguage = lang)
+    loadHardwareTelemetry()
   }
 
   /** Persists and applies the TTS speech speed (0.6x–1.4x). */
@@ -1923,7 +1926,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             modelRegistry.updateBenchmarkSpeed(uriStr, selection.peakGenTokPerSec)
           }
 
-          val tuning = XiaomiOptimizer.getDeviceTuningProfile(selection.recommendedMode)
+          val tuning = XiaomiOptimizer.getDeviceTuningProfile(selection.recommendedMode, _uiState.value.appLanguage)
           val kvModeText = if (samples.lastOrNull()?.kvQ8Active == true) {
             "Q8_0 + Flash Attention"
           } else {

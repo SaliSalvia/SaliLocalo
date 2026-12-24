@@ -31,7 +31,7 @@ object SearchTextNormalizer {
         else -> sb.append(ch)
       }
     }
-    return sb.toString().lowercase()
+    return sb.toString().lowercase(java.util.Locale.ROOT)
   }
 
   private val tokenSplit = Regex("[^\\p{L}\\p{N}']+")

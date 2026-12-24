@@ -19,16 +19,16 @@ private val AppShapes = Shapes(
   extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val DarkPinkColorScheme = darkColorScheme(
-  primary = NeonPinkPrimary,
+private val SalviaVioletEmberColorScheme = darkColorScheme(
+  primary = VioletPrimary,
   onPrimary = BackgroundPitchBlack,
-  primaryContainer = NeonPinkContainer,
-  onPrimaryContainer = NeonPinkLight,
+  primaryContainer = VioletContainer,
+  onPrimaryContainer = VioletLight,
 
-  secondary = NeonPinkSecondary,
+  secondary = EmberOrange,
   onSecondary = BackgroundPitchBlack,
-  secondaryContainer = SurfaceObsidianElevated,
-  onSecondaryContainer = TextPrimary,
+  secondaryContainer = EmberContainer,
+  onSecondaryContainer = EmberGlow,
 
   tertiary = AccentPurple,
   onTertiary = BackgroundPitchBlack,
@@ -54,7 +54,7 @@ private val DarkPinkColorScheme = darkColorScheme(
   errorContainer = ColorErrorContainer,
   onErrorContainer = TextPrimary,
 
-  surfaceTint = NeonPinkPrimary
+  surfaceTint = VioletPrimary
 )
 
 @Composable
@@ -76,7 +76,7 @@ fun MyApplicationTheme(
   }
 
   MaterialTheme(
-    colorScheme = DarkPinkColorScheme,
+    colorScheme = SalviaVioletEmberColorScheme,
     typography = Typography,
     shapes = AppShapes,
     content = content

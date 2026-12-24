@@ -64,19 +64,32 @@ jobs:
           key: android-ndk-27.2.12479018-cmake-3.22.1-v1
 
       # llama.cpp + whisper.cpp are vendored at build time (pinned releases), never committed.
+      - name: Restore cached llama.cpp and whisper.cpp sources
+        id: cache-cpp-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/cpp/llama.cpp
+            app/src/main/cpp/whisper.cpp
+          key: cpp-deps-llama-v0.6.0-whisper-v1.9.5-v1
+
       - name: Fetch llama.cpp and whisper.cpp sources
+        if: ${{ steps.cache-cpp-deps.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           LLAMA_VERSION="v0.6.0"
           WHISPER_VERSION="v1.9.5"
           mkdir -p app/src/main/cpp/llama.cpp app/src/main/cpp/whisper.cpp
-          curl -sSL "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/${LLAMA_VERSION}" \
+          curl --retry 3 --retry-delay 2 -sSL "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/${LLAMA_VERSION}" \
             | tar xz --strip-components=1 -C app/src/main/cpp/llama.cpp
-          curl -sSL "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/${WHISPER_VERSION}" \
+          curl --retry 3 --retry-delay 2 -sSL "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/${WHISPER_VERSION}" \
             | tar xz --strip-components=1 -C app/src/main/cpp/whisper.cpp
           test -f app/src/main/cpp/llama.cpp/CMakeLists.txt
           test -f app/src/main/cpp/whisper.cpp/CMakeLists.txt
           echo "llama.cpp ${LLAMA_VERSION} + whisper.cpp ${WHISPER_VERSION} fetched"
+
+      - name: Configure parallel native build
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
 
       - name: Set up Gradle caching
         uses: gradle/actions/setup-gradle@v6
@@ -179,13 +192,20 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           sha256sum "$APK" > "$APK.sha256"
-          echo "== APK size =="
-          du -h "$APK"
+          APK_SIZE=$(du -h "$APK" | cut -f1)
+          APK_SHA=$(cut -d' ' -f1 "$APK.sha256")
+          echo "== APK size: $APK_SIZE =="
           echo "== Native libraries packaged in the APK =="
           unzip -l "$APK" | grep -E '\.so$|lib/' || true
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libsalvia_llama.so' \
             || { echo "::error title=APK verification::libsalvia_llama.so missing from APK"; exit 1; }
           echo "Native inference library is packaged."
+          {
+            echo "### Sali-Localo Release APK"
+            echo "- **Size:** \`${APK_SIZE}\`"
+            echo "- **SHA-256:** \`${APK_SHA}\`"
+            echo "- **Native Engine:** \`llama.cpp v0.6.0\` + \`whisper.cpp v1.9.5\` (\`arm64-v8a\`, \`armv8.2-a+dotprod+fp16\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4

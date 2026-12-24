@@ -44,7 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +92,7 @@ fun PerformanceHubScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
-  val uiState by viewModel.uiState.collectAsState()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val lang = uiState.appLanguage
   val isFa = lang == AppLanguage.FA
   val profile = uiState.deviceProfile
@@ -540,7 +540,13 @@ fun PerformanceHubScreen(
             label = AppStrings.temperatureShort(lang),
             value = guardSnap?.batteryTempCelsius?.let { "${it}°C" } ?: "—",
             accent = if (guardSnap?.thermalState == GuardResourceState.HARD_STOP) PerformanceBeastRed else TurboActiveGreen,
-            subValue = guardSnap?.thermalSystemStatus?.take(14) ?: if (isFa) "نامشخص" else "Unknown",
+            subValue = when (guardSnap?.thermalState) {
+              GuardResourceState.NORMAL -> if (isFa) "عادی" else "Normal"
+              GuardResourceState.CAUTION -> if (isFa) "احتیاط" else "Caution"
+              GuardResourceState.HARD_STOP -> if (isFa) "توقف ایمن" else "Hard stop"
+              GuardResourceState.RESUMABLE -> if (isFa) "آماده ادامه" else "Resumable"
+              null -> if (isFa) "نامشخص" else "Unknown"
+            },
             modifier = Modifier.weight(1f)
           )
         }

@@ -124,6 +124,7 @@ fun AttachedFileChip(
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
+              .minimumInteractiveComponentSize()
               .clip(RoundedCornerShape(6.dp))
               .clickable { onInspectZip(file) }
               .padding(horizontal = 4.dp, vertical = 2.dp)

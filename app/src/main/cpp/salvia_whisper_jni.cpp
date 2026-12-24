@@ -184,18 +184,20 @@ Java_com_example_core_asr_NativeWhisper_nativeWhisperTranscribe(
   g_cancel.store(false, std::memory_order_relaxed);
 
   whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-  params.n_threads = n_threads > 0 ? n_threads : 4;
+  params.n_threads = n_threads > 0 ? (n_threads > 8 ? 8 : n_threads) : 4;
   params.translate = translate == JNI_TRUE;
   params.print_progress = false;
   params.print_realtime = false;
   params.print_timestamps = false;
   params.print_special = false;
+  params.no_context = false;
   params.detect_language = jlanguage == nullptr;
   params.abort_callback = abort_callback_fn;
   params.abort_callback_user_data = nullptr;
 
   std::string language = jstring_to_std(env, jlanguage);
   params.language = language.empty() ? nullptr : language.c_str();
+  params.detect_language = language.empty();
 
   const int rc = whisper_full(g_ctx, params, samples.data(), n_samples);
   if (rc != 0) {

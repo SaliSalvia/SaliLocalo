@@ -152,7 +152,7 @@ fun XiaomiTuningDialog(
             fontWeight = FontWeight.Bold
           )
           Text(
-            text = XiaomiOptimizer.getChipsetRecommendation(),
+            text = XiaomiOptimizer.getChipsetRecommendation(currentLanguage),
             color = TextSecondary,
             fontSize = 11.sp,
             lineHeight = 16.sp

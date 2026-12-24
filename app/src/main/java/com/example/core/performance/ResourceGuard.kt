@@ -65,12 +65,14 @@ class ResourceGuard(
     const val THRESHOLD_CAUTION = 70
     const val THRESHOLD_HARD_STOP = 80
     private const val MONITOR_INTERVAL_MS = 1_000L
+    private const val PSS_SAMPLE_INTERVAL_MS = 5_000L
     private const val MIN_FREE_RAM_RESERVE_MB = 1_024
   }
 
   private val appContext = context.applicationContext
   private val actManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
   private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+  private val batteryIntentFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
   private val initialMemInfo = ActivityManager.MemoryInfo().also { actManager?.getMemoryInfo(it) }
   private val initialSafeAiRamBudgetMb = calculateSafeAiRamBudgetMb(initialMemInfo)
   private val initialProcessPssMb = readProcessPssMb()
@@ -109,6 +111,8 @@ class ResourceGuard(
   private var monitorJob: Job? = null
   private var previousProcessCpuMs: Long? = null
   private var previousElapsedMs: Long? = null
+  private var cachedProcessPssMb: Int = initialProcessPssMb
+  private var lastPssSampleElapsedMs: Long = SystemClock.elapsedRealtime()
   private var isHardStopped = false
   private var wasInRamCaution = false
   private val stateMutex = Mutex()
@@ -138,7 +142,13 @@ class ResourceGuard(
     val totalMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
     val availableMb = (memInfo.availMem / (1024L * 1024L)).toInt()
     val safeBudgetMb = calculateSafeAiRamBudgetMb(memInfo)
-    val processPssMb = readProcessPssMb()
+    val nowElapsedMs = SystemClock.elapsedRealtime()
+    val processPssMb = if (nowElapsedMs - lastPssSampleElapsedMs >= PSS_SAMPLE_INTERVAL_MS) {
+      lastPssSampleElapsedMs = nowElapsedMs
+      readProcessPssMb().also { cachedProcessPssMb = it }
+    } else {
+      cachedProcessPssMb
+    }
     val systemUsedPct = if (totalMb > 0) {
       (((totalMb - availableMb).toFloat() / totalMb) * 100f).toInt().coerceIn(0, 100)
     } else {
@@ -321,7 +331,7 @@ class ResourceGuard(
   }
 
   private fun readBatteryTemperatureCelsius(): Float? {
-    val status: Intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
+    val status: Intent = appContext.registerReceiver(null, batteryIntentFilter) ?: return null
     val tenthsCelsius = status.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
     return if (tenthsCelsius >= 0) tenthsCelsius / 10f else null
   }

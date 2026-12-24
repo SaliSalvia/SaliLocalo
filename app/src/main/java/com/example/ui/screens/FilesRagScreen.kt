@@ -41,7 +41,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +60,7 @@ import com.example.core.rag.RetrievalResult
 import com.example.core.security.ZipSecurity
 import com.example.files.FileCategory
 import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioPageFrame
 import com.example.ui.components.StudioPillBadge
 import com.example.ui.components.StudioSectionHeader
@@ -86,7 +87,7 @@ fun FilesRagScreen(
   viewModel: MainViewModel,
   modifier: Modifier = Modifier
 ) {
-  val uiState by viewModel.uiState.collectAsState()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val lang = uiState.appLanguage
   var searchQuery by remember { mutableStateOf("") }
 
@@ -250,9 +251,10 @@ fun FilesRagScreen(
         Spacer(modifier = Modifier.height(8.dp))
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(bottom = 24.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          items(uiState.ragResults) { result ->
+          items(items = uiState.ragResults, key = { it.chunk.id }) { result ->
             RagResultItem(result = result, maxScore = topScore, lang = lang)
           }
         }
@@ -299,26 +301,20 @@ fun FilesRagScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         if (uiState.attachedFiles.isEmpty()) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(120.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(SurfaceCard)
-              .border(1.dp, SurfaceCardBorder, RoundedCornerShape(14.dp))
-              .padding(16.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Text(
-              text = AppStrings.noAttachedFilesHint(lang),
-              color = TextTertiary,
-              fontSize = 12.sp,
-              lineHeight = 18.sp
+          StudioCard(contentPadding = 4.dp, cornerRadius = 16.dp) {
+            StudioEmptyState(
+              icon = Icons.Default.Description,
+              title = if (lang == AppLanguage.FA) "هنوز فایلی اضافه نشده" else "No files attached yet",
+              description = AppStrings.noAttachedFilesHint(lang),
+              accent = AccentCyan
             )
           }
         } else {
-          LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(uiState.attachedFiles) { file ->
+          LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            items(items = uiState.attachedFiles, key = { it.uri }) { file ->
               StudioCard(contentPadding = 10.dp, cornerRadius = 12.dp) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),

@@ -1,6 +1,13 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -10,11 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
@@ -32,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +71,7 @@ fun CodeBlockView(
 ) {
   val clipboardManager = LocalClipboardManager.current
   val context = LocalContext.current
+  val haptic = LocalHapticFeedback.current
   var copied by remember { mutableStateOf(false) }
 
   LaunchedEffect(copied) {
@@ -104,6 +116,7 @@ fun CodeBlockView(
 
       IconButton(
         onClick = {
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           clipboardManager.setText(AnnotatedString(code))
           copied = true
           val msg = if (currentLanguage == AppLanguage.FA) "کد در حافظه کپی شد" else "Code copied"
@@ -113,14 +126,30 @@ fun CodeBlockView(
           .minimumInteractiveComponentSize()
           .testTag("copy_code_button")
       ) {
-        Icon(
-          imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-          contentDescription = AppStrings.copyText(currentLanguage),
-          tint = if (copied) TurboActiveGreen else TextSecondary,
-          modifier = Modifier.size(16.dp)
-        )
+        AnimatedContent(
+          targetState = copied,
+          transitionSpec = {
+            (fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.75f)) togetherWith
+              (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.75f))
+          },
+          label = "copyCodeIcon"
+        ) { isCopied ->
+          Icon(
+            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+            contentDescription = AppStrings.copyText(currentLanguage),
+            tint = if (isCopied) TurboActiveGreen else TextSecondary,
+            modifier = Modifier.size(16.dp)
+          )
+        }
       }
     }
+
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(1.dp)
+        .background(SurfaceCardBorder.copy(alpha = 0.65f))
+    )
 
     // Code Content
     Box(
@@ -129,13 +158,15 @@ fun CodeBlockView(
         .horizontalScroll(rememberScrollState())
         .padding(14.dp)
     ) {
-      Text(
-        text = code,
-        color = TextPrimary,
-        fontSize = 12.5.sp,
-        lineHeight = 19.sp,
-        fontFamily = SaliMonoFontFamily
-      )
+      SelectionContainer {
+        Text(
+          text = code,
+          color = TextPrimary,
+          fontSize = 12.5.sp,
+          lineHeight = 19.sp,
+          fontFamily = SaliMonoFontFamily
+        )
+      }
     }
   }
 }

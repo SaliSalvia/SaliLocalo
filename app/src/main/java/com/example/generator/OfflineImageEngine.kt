@@ -37,15 +37,15 @@ enum class ProceduralArtPalette(
 ) {
   CYBERPUNK(
     bgColors = intArrayOf(
-      Color.rgb(10, 10, 16),
-      Color.rgb(38, 10, 32),
-      Color.rgb(66, 8, 42),
-      Color.rgb(6, 6, 10)
+      Color.rgb(10, 10, 15),
+      Color.rgb(34, 21, 66),
+      Color.rgb(56, 26, 11),
+      Color.rgb(8, 8, 12)
     ),
-    primaryGlow = Color.argb(90, 255, 42, 133),
-    secondaryGlow = Color.argb(60, 0, 229, 255),
-    strokePrimary = Color.argb(175, 255, 60, 160),
-    strokeSecondary = Color.argb(145, 0, 229, 255)
+    primaryGlow = Color.argb(105, 139, 92, 246),
+    secondaryGlow = Color.argb(95, 255, 106, 26),
+    strokePrimary = Color.argb(190, 167, 139, 250),
+    strokeSecondary = Color.argb(175, 251, 146, 60)
   ),
   ANIME_MANGA(
     bgColors = intArrayOf(
@@ -122,7 +122,7 @@ object OfflineImageEngine {
   suspend fun generateArtworkOffline(
     context: Context,
     prompt: String,
-    artStyle: String = "Cyberpunk Dark Pink",
+    artStyle: String = "Violet & Ember",
     steps: Int = 20,
     seed: Long = System.currentTimeMillis(),
     language: AppLanguage = AppLanguage.FA,
