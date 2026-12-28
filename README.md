@@ -1,90 +1,100 @@
-<div align="center">
-
 # Sali-Localo
-### دستیار هوش مصنوعی کاملاً آفلاین روی اندروید
 
-**مدل زبانی روی خود گوشی اجرا می‌شود؛ بدون حساب کاربری، سرور ابری یا ارسال داده به بیرون.**
+**Fully offline AI assistant for Android — run GGUF language models on-device with llama.cpp, with local retrieval, offline transcription and vision. No account, no server, no data leaving the phone.**
 
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
 ![Offline](https://img.shields.io/badge/Execution-100%25%20Offline-0A7F5A)
 ![Runtime](https://img.shields.io/badge/Runtime-llama.cpp-blue)
 ![Models](https://img.shields.io/badge/Model%20Format-GGUF-purple)
 
-</div>
+Full Persian version: [docs/README.fa.md](docs/README.fa.md) · [فارسی کامل](docs/README.fa.md)
 
 ---
 
-## معرفی
+## 1. Overview
 
-**Sali-Localo** یک محیط بومی اندروید برای اجرای مدل‌های زبانی محلی است. کاربر فایل مدل با قالب **GGUF** را انتخاب می‌کند و استنتاج روی پردازنده دستگاه انجام می‌شود. برنامه برای استفاده بدون اینترنت طراحی شده و طبق مستندات پروژه، مجوز دسترسی به اینترنت ندارد؛ بنابراین گفتگوها، فایل‌ها و صوت‌های پردازش‌شده برای اجرای قابلیت‌های محلی به سرور ارسال نمی‌شوند.
+Sali-Localo is a native Android environment for running local language models. The user picks a **GGUF** model file and inference runs on the device's CPU via the **llama.cpp** engine, generating answers token-by-token. The app is designed for internet-free use and, per the project docs, holds no internet permission — so conversations, imported files and processed audio are never sent to a server.
 
-هدف پروژه صرفاً نمایش یک رابط چت نیست؛ تمرکز آن روی اتصال Runtime بومی، مدیریت حافظه، کنترل حرارت، بازیابی محلی اطلاعات و حفظ تجربه قابل استفاده روی سخت‌افزار موبایل است.
+The goal is more than a chat shell: the project focuses on native runtime integration, memory management, thermal control, local knowledge retrieval and keeping the experience usable on mobile hardware.
 
-## قابلیت‌های اصلی
+## 2. Key Features
 
-| بخش | قابلیت |
-|---|---|
-| استنتاج محلی | اجرای مدل‌های GGUF با موتور llama.cpp و تولید توکن‌به‌توکن |
-| گفت‌وگو | مکالمه چندنوبتی، لغو تولید و مدیریت تاریخچه |
-| مدیریت منابع | بارگذاری مبتنی بر mmap، کنترل تعداد نخ‌ها و پایش فشار حافظه و حرارت |
-| بازیابی دانش | جست‌وجوی محلی مبتنی بر BM25 و تزریق قطعات مرتبط اسناد به زمینه مدل |
-| ورود فایل | استخراج محتوای ZIP و اسناد پشتیبانی‌شده برای استفاده در گفتگو |
-| بینایی | پردازش تصویر با مسیر mtmd و پروژکتور mmproj در مدل‌های سازگار |
-| صوت | رونویسی آفلاین با whisper.cpp و مدل Whisper محلی |
-| دسترس‌پذیری | خواندن متن با موتور TTS سیستم Android و خروجی Markdown |
+| Area | Capability |
+| --- | --- |
+| Local inference | Run GGUF models with the llama.cpp engine, token-by-token generation |
+| Chat | Multi-turn conversations, cancel generation, history management |
+| Resource management | mmap-based loading, thread-count control, memory-pressure and thermal monitoring |
+| Knowledge retrieval | Local BM25 search that injects relevant document chunks into model context |
+| File import | ZIP extraction and supported documents for use in chat |
+| Vision | Image processing via the mtmd path and mmproj projector on compatible models |
+| Audio | Offline transcription with whisper.cpp and a local Whisper model |
+| Accessibility | Text-to-speech through Android's system TTS and Markdown output |
 
-### شفافیت قابلیت‌ها
+### Feature transparency
 
-قابلیت‌های اجرایی باید از قابلیت‌های برنامه‌ریزی‌شده تفکیک شوند. برای نمونه، پروژه در README فعلی صریحاً اعلام می‌کند که موتور تولید تصویر مبتنی بر Diffusion در بسته برنامه قرار نگرفته است. وجود یک بخش رابط کاربری به‌تنهایی به معنی وجود موتور اجرایی نیست.
+Shipping features must be distinguished from planned ones. For example, the project explicitly documents that the diffusion-based image-generation engine is **not** bundled in the app. The presence of a UI section alone does not mean an execution engine exists.
 
-## معماری و فناوری‌ها
+## 3. Architecture and Tech Stack
 
-- **Android:** Kotlin و رابط کاربری Jetpack Compose.
-- **Inference:** موتور بومی llama.cpp و مدل‌های GGUF.
-- **پردازش صوت:** whisper.cpp برای رونویسی آفلاین.
-- **پردازش تصویر:** مسیر چندرسانه‌ای mtmd با پروژکتور سازگار.
-- **بازیابی اطلاعات:** BM25 محلی با نرمال‌سازی متن فارسی، از جمله حروف عربی/فارسی، ارقام و نیم‌فاصله.
-- **Native layer:** اتصال JNI به کتابخانه‌های C/C++.
-- **مدیریت منابع:** کنترل محافظه‌کارانه Context، نخ‌های پردازش، حافظه و وضعیت حرارتی.
+| Layer | Technology |
+| --- | --- |
+| App | Kotlin, Jetpack Compose |
+| Inference | Native llama.cpp engine, GGUF models |
+| Audio | whisper.cpp for offline transcription |
+| Vision | mtmd multimodal path with compatible projector |
+| Retrieval | Local BM25 with Persian text normalization (Arabic/Persian letters, digits, ZWNJ) |
+| Native layer | JNI bindings to C/C++ libraries |
+| Resources | Conservative Context management, thread control, memory and thermal state |
 
-## سازگاری و عملکرد
-
-پروژه برای اجرای مدل روی دستگاه‌های اندرویدی طراحی شده است؛ مقدار حافظه موردنیاز، سرعت تولید و امکان اجرای مدل‌های بزرگ‌تر به اندازه مدل، کوانتایزیشن، RAM آزاد، پردازنده و وضعیت حرارتی دستگاه وابسته است.
-
-در مستندات فعلی، تنظیمات اجرایی برای دستگاه‌های میان‌رده از جمله Redmi Note 14 Pro با Helio G100-Ultra ذکر شده است. این مورد به معنی تضمین عملکرد یکسان روی تمام گوشی‌ها نیست.
-
-## ساخت از سورس
-
-پیش‌نیازهای دقیق نسخه‌ای در مستندات ساخت و تنظیمات CI مخزن نگهداری می‌شوند. برای ساخت محلی:
+## 4. Build from Source
 
 ~~~bash
 ./gradlew assembleDebug
 ~~~
 
-برای دریافت سورس‌های بومی موردنیاز و ساخت نسخه Release، راهنمای ساخت داخل مخزن را دنبال کنید؛ بخشی از وابستگی‌های Native در زمان Build دریافت می‌شوند و لزوماً به‌صورت فایل مستقل در Git نگهداری نمی‌شوند.
+For the native sources and a release build, follow the build guide inside the repository: part of the native dependencies are fetched at build time and are not necessarily kept as standalone files in Git.
 
-## حریم خصوصی و محدودیت‌ها
+## 5. Usage
 
-- اجرای مدل و بازیابی اسناد در مسیر محلی انجام می‌شود.
-- برنامه برای اجرای قابلیت‌های محلی به حساب ابری نیاز ندارد.
-- کیفیت و سرعت خروجی به مدل انتخابی و سخت‌افزار وابسته است.
-- خروجی مدل زبانی ممکن است نادرست باشد و برای تصمیم‌های حساس نیازمند بررسی انسانی است.
-- سازگاری تصویر و صوت به معماری و فایل‌های مدل مربوط وابسته است.
+Choose a GGUF model file in the app and conversations run locally. Import ZIP archives or documents to ground the chat, ask questions that BM25 retrieval answers from your files, transcribe audio offline and use the system TTS to read responses out loud.
 
-## وضعیت توسعه
+## 6. Compatibility and Performance
 
-این مخزن روی **استنتاج محلی و قابل‌راستی‌آزمایی** تمرکز دارد. وضعیت هر قابلیت را از جدول قابلیت‌ها و تغییرات ثبت‌شده در مخزن بررسی کنید؛ این README جایگزین آزمون مستقل روی دستگاه هدف نیست.
+The app is designed to run models on Android devices; the memory required, generation speed and the feasibility of larger models depend on the model size, quantization, free RAM, CPU and the thermal state of the device.
 
-## مشارکت و مجوز
+The docs currently mention tuning for mid-range hardware such as the Redmi Note 14 Pro (Helio G100-Ultra). This is not a guarantee of identical performance on all phones.
 
-پیش از بازتوزیع، بررسی کنید مجوز پروژه و مجوز مدل‌های GGUF و وابستگی‌های Native با کاربرد موردنظر سازگار باشند. مجوز مدل‌های دانلودشده ممکن است با مجوز کد برنامه متفاوت باشد.
+## 7. Privacy
+
+- Model execution and document retrieval happen on the local path.
+- No cloud account is needed to use local capabilities.
+- Conversations, files and processed audio stay on the device.
+
+## 8. Limitations and Development Status
+
+- Output quality and speed depend on the chosen model and hardware.
+- Language-model output can be wrong; human review is required for sensitive decisions.
+- Vision and audio compatibility depends on the model architecture and model files.
+- This repository focuses on **verifiable local inference**; check the feature table and recorded changes for the status of each capability. This README is not a substitute for independent testing on a target device.
+
+## 9. License
+
+Before redistributing, check that the project license and the licenses of the GGUF models and native dependencies are compatible with your use case. Model licenses can differ from the app code license. See [LICENSES.md](LICENSES.md) for dependency notices.
+
+## 10. Contributing
+
+Bug reports should include the app version, device model, Android version and steps to reproduce.
+
+## خلاصه فارسی
+
+**Sali-Localo** دستیار هوش مصنوعی کاملاً آفلاین روی اندروید است؛ مدل زبانی با قالب GGUF روی خود گوشی و با موتور llama.cpp اجرا می‌شود، بدون حساب کاربری، سرور ابری یا ارسال داده به بیرون. گفت‌وگوهای چندنوبتی، بازیابی دانش محلی BM25 با نرمال‌سازی متن فارسی، رونویسی آفلاین صوت با whisper.cpp، پردازش تصویر روی مدل‌های سازگار، بارگذاری مبتنی بر mmap و پایش حافظه و حرارت، همه در مسیر محلی انجام می‌شوند. کیفیت و سرعت خروجی به مدل انتخابی و سخت‌افزار وابسته است و خروجی مدل زبانی ممکن است نادرست باشد. نسخه کامل فارسی: [docs/README.fa.md](docs/README.fa.md)
 
 ---
 
 <div align="center">
 
-**Sali-Localo — هوش مصنوعی محلی، با کنترل بیشتر بر داده و منابع دستگاه.**
+**Sali-Localo — local AI, with more control over your data and device resources.**
 
-طراحی و توسعه: [SaliSalvia](https://github.com/SaliSalvia)
+Designed and developed by [SaliSalvia](https://github.com/SaliSalvia)
 
 </div>

@@ -1,0 +1,17 @@
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Sali-Localo",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Android",
+  "description": "Fully offline Android AI assistant: run GGUF LLMs on-device with llama.cpp, whisper.cpp transcription and local BM25 retrieval.",
+  "author": {
+    "@type": "Person",
+    "name": "Salar Farzaneh",
+    "url": "https://github.com/SaliSalvia"
+  },
+  "codeRepository": "https://github.com/SaliSalvia/SaliLocalo",
+  "programmingLanguage": "Kotlin",
+  "inLanguage": ["en", "fa"],
+  "isAccessibleForFree": true
+}
